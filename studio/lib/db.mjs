@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { CONTENT_TYPES, classifyContentType, pickStructure } from './structures.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const STUDIO_ROOT = path.resolve(__dirname, '..');
@@ -15,7 +16,7 @@ export const DEFAULT_SETTINGS = {
   targetAudience: '中小企业老板（主：降本增效/自动获客/省人工）+ C端超级个体（辅：办公提效/一人公司）',
   seriesTitle: '《老板的AI降本获客实录》',
   seriesNextEpisode: 1,
-  conversionCta: '想拿这套现成工作流配置表的老板，看我主页置顶连载，同款落地方案直接照抄',
+  conversionCta: '这套流程我整理在主页置顶那一期里，需要的可以去看。',
   dailyScriptQuota: 1,
   defaultPresenterMode: 'avatar',
   defaultDurationTier: 'mid_2_4m',
@@ -159,6 +160,8 @@ function saveSettingsInternal(db, settings) {
   fs.writeFileSync(CONFIG_JSON_PATH, JSON.stringify(settings, null, 2), 'utf8');
 }
 
+const OLD_DEFAULT_CTA = '想拿这套现成工作流配置表的老板，看我主页置顶连载，同款落地方案直接照抄';
+
 export function getRawSettings() {
   const db = getDb();
   const rows = db.prepare('SELECT key, value FROM settings').all();
@@ -170,7 +173,11 @@ export function getRawSettings() {
       obj[row.key] = row.value;
     }
   }
-  return mergeSettings(DEFAULT_SETTINGS, obj);
+  const merged = mergeSettings(DEFAULT_SETTINGS, obj);
+  if (merged.conversionCta === OLD_DEFAULT_CTA) {
+    merged.conversionCta = DEFAULT_SETTINGS.conversionCta;
+  }
+  return merged;
 }
 
 export function maskApiKey(key) {
@@ -232,7 +239,7 @@ function parseJsonSafe(str, fallback) {
 
 export function hydrateTopic(row) {
   if (!row) return null;
-  return {
+  const base = {
     id: row.id,
     rawSignal: row.raw_signal,
     sourceType: row.source_type,
@@ -255,6 +262,15 @@ export function hydrateTopic(row) {
     perfDiagnosis: row.perf_diagnosis || '',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+  const contentType = classifyContentType(base);
+  const contentTypeName = CONTENT_TYPES[contentType]?.name || '老板落地案例';
+  const recommendedStructureCode = pickStructure(contentType);
+  return {
+    ...base,
+    contentType,
+    contentTypeName,
+    recommendedStructureCode,
   };
 }
 
@@ -298,7 +314,7 @@ export function getTopicById(id) {
   return hydrateTopic(row);
 }
 
-export function listTopics({ status = 'all', leg = 'all', tier = 'all', q = '' } = {}) {
+export function listTopics({ status = 'all', leg = 'all', tier = 'all', contentType = 'all', q = '' } = {}) {
   const db = getDb();
   const clauses = [];
   const params = [];
@@ -321,7 +337,11 @@ export function listTopics({ status = 'all', leg = 'all', tier = 'all', q = '' }
   }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = db.prepare(`SELECT * FROM topics ${where} ORDER BY total_score DESC, id DESC`).all(...params);
-  return rows.map(hydrateTopic);
+  const hydrated = rows.map(hydrateTopic);
+  if (contentType && contentType !== 'all') {
+    return hydrated.filter((t) => t.contentType === contentType);
+  }
+  return hydrated;
 }
 
 export function updateTopicStatus(id, status) {
@@ -347,6 +367,16 @@ export function deleteTopic(id) {
 
 export function hydrateScript(row) {
   if (!row) return null;
+  const rawHook = String(row.hook_type || '');
+  let structureCode = null;
+  let structureName = rawHook;
+  let contentType = null;
+  if (rawHook.includes('|')) {
+    const parts = rawHook.split('|');
+    structureCode = parts[0] || null;
+    structureName = parts[1] || rawHook;
+    contentType = parts[2] || null;
+  }
   return {
     id: row.id,
     topicId: row.topic_id,
@@ -356,7 +386,10 @@ export function hydrateScript(row) {
     audienceTag: row.audience_tag || undefined,
     presenterMode: row.presenter_mode,
     durationTier: row.duration_tier,
-    hookType: row.hook_type,
+    hookType: rawHook,
+    structureCode,
+    structureName,
+    contentType,
     titleOptions: parseJsonSafe(row.title_options_json, []),
     coverText: row.cover_text,
     hashtags: parseJsonSafe(row.hashtags_json, []),

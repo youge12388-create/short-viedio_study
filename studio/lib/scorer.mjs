@@ -3,6 +3,8 @@
  * 严格对齐 viral_video_master_guide.md 第三章模块一与模块五
  */
 
+import { AI_NEWS_SIGNAL_RE } from './structures.mjs';
+
 export const DIMENSION_WEIGHTS = {
   A: { label: '受众基数 A', weight: 20 },
   B: { label: '理解门槛 B（反向）', weight: 15 },
@@ -22,6 +24,7 @@ export const FORMULAS = {
   F5_FRAMEWORK: { code: 'F5_FRAMEWORK', name: '升维框架连载' },
   F6_CROSS: { code: 'F6_CROSS', name: '跨界场景嫁接' },
   F7_COMMENT: { code: 'F7_COMMENT', name: '高频痛点直取' },
+  F8_NEWS: { code: 'F8_NEWS', name: 'AI实事解读' },
 };
 
 const HARD_JARGON_TERMS = [
@@ -92,59 +95,8 @@ export function evaluateVetoAndTier({ title, coverText, scores, coreAngle = '', 
   return { totalScore, vetoFlags, tierDecision };
 }
 
-/**
- * 本地规则引擎：将任意原始技术信号/痛点通过“宽切口三步改造 + 动态 8 维打分”转为入库选题
- */
-export function transformSignalByRule({
-  rawSignal,
-  sourceType = 'manual_idea',
-  sourceUrl = '',
-  preferredFormula = '',
-  preferredLeg = '',
-  trendBoost = 0,
-  preserveOriginalTitle = false,
-}) {
-  const cleanSignal = String(rawSignal || '').trim();
-  const lower = cleanSignal.toLowerCase();
-
-  // 如果明确要求保留原样（如反面教材演示）
-  if (preserveOriginalTitle) {
-    const scores = {
-      A: { score: 2, reason: '仅面向技术开发者与架构师，泛老板群体不感知' },
-      B: { score: 1, reason: '标题含多个未翻译技术术语，外行2秒直接划走' },
-      I: { score: 2, reason: '未说明能省多少钱或多接多少单，痛感弱' },
-      M: { score: 3, reason: '概念有圈内讨论但大众搜索意图低' },
-      diff: { score: 2, reason: '偏技术说明书口吻，缺乏实战对比判断' },
-      utility: { score: 3, reason: '有理论参考但无法今晚照抄落地' },
-      fit: { score: 3, reason: '虽属AI领域但入口过窄，不利于老板获客' },
-      pack: { score: 2, reason: '难压缩为≤12字冲突型开屏大字' },
-    };
-    const { totalScore, vetoFlags, tierDecision } = evaluateVetoAndTier({
-      title: cleanSignal,
-      coverText: 'MCP多Agent架构',
-      scores,
-      rawSignal: cleanSignal,
-    });
-    return {
-      rawSignal: cleanSignal,
-      sourceType,
-      sourceUrl,
-      title: cleanSignal,
-      coverText: 'MCP多Agent架构',
-      formulaCode: 'F5_FRAMEWORK',
-      formulaName: FORMULAS.F5_FRAMEWORK.name,
-      legType: 'trust',
-      audienceTag: '老板降本获客',
-      seoKeywords: ['AI Agent', '企业AI落地'],
-      coreAngle: '（反面教材示例）若不进行宽切口改造直接发专业黑话标题，将被系统一票否决拦截。',
-      scores,
-      totalScore,
-      vetoFlags,
-      tierDecision,
-    };
-  }
-
-  // 识别领域语义簇
+export function matchDomainProfile(text) {
+  const input = String(text || '');
   const profiles = [
     {
       match: /(douyin|抖音|cli|命令行|评论|自媒体|获客|拓客|线索|leads|crm|sales|销售|客服|wechat|私域)/i,
@@ -156,7 +108,7 @@ export function transformSignalByRule({
       formula: 'F1_IDENTITY',
       leg: 'traffic',
       audience: '老板降本获客',
-      defect: '遇到刁钻砍价和复杂定制需求仍需人工接管，不能100%无人值守',
+      defect: '遇到复杂议价和定制需求仍需人工接管，不能完全无人值守',
       baseScores: { A: 5, B: 5, I: 5, M: 4, diff: 4, utility: 5, fit: 5, pack: 5 },
     },
     {
@@ -188,32 +140,98 @@ export function transformSignalByRule({
     {
       match: /(video|视频|数字人|剪辑|口播|tts|voice|配音|ppt|文案|营销|小红书|矩阵)/i,
       role: '没时间拍视频的实体老板',
-      pain: '自己出镜忘词卡壳、找代运营每月白花上万',
-      result: '用AI写稿+数字人小窗实操录屏，1条成本不到5块钱',
+      pain: '自己出镜忘词卡壳、找代运营每月费用高',
+      result: '用AI写稿加数字人小窗实操录屏，1条成本不到5块钱',
       cover: '1条获客视频不到5块',
       seo: ['AI数字人获客', 'AI写短视频脚本', '老板拍抖音'],
       formula: 'F4_COUNTER',
       leg: 'traffic',
       audience: '老板+C端双通吃',
-      defect: '数字人纯站桩口播必被划走，必须每5秒切真实电脑画面或账本卡',
+      defect: '数字人纯站桩口播观众容易划走，需要每5秒切真实电脑画面或账本卡',
       baseScores: { A: 5, B: 5, I: 5, M: 4, diff: 5, utility: 4, fit: 5, pack: 5 },
     },
   ];
 
-  const matched = profiles.find((p) => p.match.test(cleanSignal)) || {
-    role: '普通打工人和中小老板',
-    pain: '试了一堆AI还是只会拿来聊天',
-    result: '换成这套实战工作流后，每天准时下班还省出半个人工',
-    cover: '别再只拿AI聊天了',
-    seo: ['AI应用落地', 'AI工作流', '普通人用AI'],
-    formula: 'F4_COUNTER',
-    leg: 'traffic',
-    audience: '老板+C端双通吃',
-    defect: '免费额度高峰期偶尔排队，真正跑业务还是得配合本地规则兜底',
-    baseScores: { A: 4, B: 4, I: 4, M: 3, diff: 4, utility: 4, fit: 4, pack: 4 },
-  };
+  return (
+    profiles.find((p) => p.match.test(input)) || {
+      role: '普通打工人和中小老板',
+      pain: '试了一堆AI还是只会拿来聊天',
+      result: '换成这套实战工作流后，每天准时下班还省出半个人工',
+      cover: 'AI不只是聊天框',
+      seo: ['AI应用落地', 'AI工作流', '普通人用AI'],
+      formula: 'F4_COUNTER',
+      leg: 'traffic',
+      audience: '老板+C端双通吃',
+      defect: '免费额度高峰期偶尔排队，真正跑业务还是得配合本地规则兜底',
+      baseScores: { A: 4, B: 4, I: 4, M: 3, diff: 4, utility: 4, fit: 4, pack: 4 },
+    }
+  );
+}
 
-  const formulaCode = preferredFormula && FORMULAS[preferredFormula] ? preferredFormula : matched.formula;
+/**
+ * 本地规则引擎：将任意原始技术信号/痛点通过“宽切口三步改造 + 动态 8 维打分”转为入库选题
+ */
+export function transformSignalByRule({
+  rawSignal,
+  sourceType = 'manual_idea',
+  sourceUrl = '',
+  preferredFormula = '',
+  preferredLeg = '',
+  trendBoost = 0,
+  preserveOriginalTitle = false,
+}) {
+  const cleanSignal = String(rawSignal || '').trim();
+  const lower = cleanSignal.toLowerCase();
+
+  // 如果明确要求保留原样（如反面教材演示）
+  if (preserveOriginalTitle) {
+    const scores = {
+      A: { score: 2, reason: '仅面向技术开发者与架构师，泛老板群体不感知' },
+      B: { score: 1, reason: '标题含多个未翻译技术术语，外行2秒直接划走' },
+      I: { score: 2, reason: '未说明能省多少钱或多接多少单，痛感弱' },
+      M: { score: 3, reason: '概念有圈内讨论但大众搜索意图低' },
+      diff: { score: 2, reason: '偏技术说明书口吻，缺乏实战对比判断' },
+      utility: { score: 3, reason: '有理论参考但无法今晚照抄落地' },
+      fit: { score: 3, reason: '虽属AI领域但入口过窄，不利于老板获客' },
+      pack: { score: 2, reason: '难压缩为≤12字开屏大字' },
+    };
+    const { totalScore, vetoFlags, tierDecision } = evaluateVetoAndTier({
+      title: cleanSignal,
+      coverText: 'MCP多Agent架构',
+      scores,
+      rawSignal: cleanSignal,
+    });
+    return {
+      rawSignal: cleanSignal,
+      sourceType,
+      sourceUrl,
+      title: cleanSignal,
+      coverText: 'MCP多Agent架构',
+      formulaCode: 'F5_FRAMEWORK',
+      formulaName: FORMULAS.F5_FRAMEWORK.name,
+      legType: 'trust',
+      audienceTag: '老板降本获客',
+      seoKeywords: ['AI Agent', '企业AI落地'],
+      coreAngle: '（反面教材示例）若不进行宽切口改造直接发专业黑话标题，将被系统一票否决拦截。',
+      scores,
+      totalScore,
+      vetoFlags,
+      tierDecision,
+    };
+  }
+
+  const matched = matchDomainProfile(cleanSignal);
+  const isNewsSignal =
+    !cleanSignal.startsWith('[GitHub开源起风') &&
+    !/Show HN/i.test(cleanSignal) &&
+    AI_NEWS_SIGNAL_RE.test(cleanSignal);
+
+  const formulaCode =
+    preferredFormula && FORMULAS[preferredFormula]
+      ? preferredFormula
+      : isNewsSignal
+        ? 'F8_NEWS'
+        : matched.formula;
   const legType = ['traffic', 'trust'].includes(preferredLeg) ? preferredLeg : matched.leg;
 
   // 提取简短中文业务主题词（剥离 [GitHub开源起风] / [HN海外前哨] 前缀与生硬英文代码名，确保宽切口零门槛）
@@ -224,28 +242,33 @@ export function transformSignalByRule({
     .replace(/[【】\[\]()（）]/g, '')
     .trim();
 
-  // 若剥离后主要为英文/代码名，直接翻译成“海外新出的免费XX工具”
   const chineseChars = (strippedSignal.match(/[\u4e00-\u9fa5]/g) || []).length;
   const topicSnippet = chineseChars >= 6
     ? strippedSignal.slice(0, 18).replace(/[，,、：:]$/, '')
-    : `海外刚火的免费${matched.seo[0]}工具`;
+    : `海外开发者在用的一个${matched.seo[0]}工具`;
+  const eventShort = chineseChars >= 6
+    ? strippedSignal.slice(0, 22).replace(/[，,、：:。]$/, '')
+    : '海外AI圈的一条新消息，和小公司有什么关系';
 
+  const painFirst = matched.pain.split('、')[0];
   const hasOverseasHot = sourceType === 'overseas_radar' || trendBoost > 0;
   let title = '';
   if (/douyin-open-cli/i.test(cleanSignal)) {
-    title = '全网吹爆的抖音官方AI命令行，38个功能连夜下线了！老板真正能用的获客法其实是这3步';
+    title = '抖音官方AI命令行上线4天，大部分功能已经下线';
+  } else if (formulaCode === 'F8_NEWS' || (isNewsSignal && !preferredFormula)) {
+    title = chineseChars >= 6 ? `${eventShort}：对小公司意味着什么` : eventShort;
   } else if (formulaCode === 'F2_DRAWER') {
-    title = `别再瞎买几万块的企服软件！实测4个免费${matched.seo[0]}工具，小公司直接顶半个部门`;
+    title = `4 个免费的${matched.seo[0]}工具，我在 10 人公司里各用了一周`;
   } else if (formulaCode === 'F3_TREND') {
-    title = `${topicSnippet}真能替小老板省钱获客吗？我拿公司真实业务跑了一周`;
+    title = `${topicSnippet}，我拿公司的真实业务跑了一周`;
   } else if (formulaCode === 'F4_COUNTER') {
-    title = `都说${matched.seo[0]}能全自动省钱？我实测完泼盆冷水：这3个坑老板千万别踩`;
+    title = `${matched.seo[0]}用了一个月，有 3 个地方和宣传的不一样`;
   } else if (formulaCode === 'F5_FRAMEWORK') {
-    title = `老板的AI降本账本：把“${matched.pain.split('、')[0]}”交给AI，${matched.result}`;
+    title = `老板的AI降本账本：把“${painFirst}”交给AI，${matched.result}`;
   } else if (formulaCode === 'F6_CROSS') {
-    title = `${matched.role}必看！用${matched.seo[0]}解决“${matched.pain.split('、')[0]}”，比招熟手还稳`;
+    title = `${matched.role}用${matched.seo[0]}处理“${painFirst}”的一个做法`;
   } else {
-    title = `${matched.role}别再${matched.pain.split('、')[0]}：我用这套${matched.seo[0]}做法，${matched.result}`;
+    title = `${matched.role}遇到${painFirst}，我${matched.result}`;
   }
 
   // 动态打分（随信号特征微调，不写死）

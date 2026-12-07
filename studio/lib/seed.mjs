@@ -11,7 +11,7 @@ export async function ensureSeedData() {
       rawSignal: '抖音开放平台上线 douyin-open-cli 后，v1.0.12 版本紧急下线评论自动回复、投稿与全站搜索等38项接口',
       sourceType: 'trend_hot',
       sourceUrl: 'https://open.douyin.com/api/douyin/v1/cli/version/',
-      preferredFormula: 'F3_TREND',
+      preferredFormula: 'F8_NEWS',
       preferredLeg: 'traffic',
       trendBoost: 2,
     },

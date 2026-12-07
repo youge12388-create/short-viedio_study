@@ -2,6 +2,7 @@ import { getRawSettings, insertScanRun, insertTopic, listTopics } from './db.mjs
 import { FORMULAS, evaluateVetoAndTier, transformSignalByRule } from './scorer.mjs';
 import { callOpenAiCompatible, extractJsonBlock, isLiveLlmReady } from './llm_client.mjs';
 import { syncOwnVideoTitles } from './douyin_cli.mjs';
+import { AI_NEWS_SIGNAL_RE, MARKETING_TONE_BLACKLIST, TONE_RULES } from './structures.mjs';
 
 const EVERGREEN_BOSS_POOL = [
   {
@@ -72,14 +73,17 @@ async function fetchHackerNewsSignals() {
     return hits
       .filter((h) => h?.title && h.title.length >= 12)
       .slice(0, 3)
-      .map((h) => ({
-        rawSignal: `[HN海外前哨] ${h.title}`,
-        sourceType: 'overseas_radar',
-        sourceUrl: h.url || `https://news.ycombinator.com/item?id=${h.objectID}`,
-        formula: 'F3_TREND',
-        leg: 'traffic',
-        trendBoost: (h.points || 0) >= 50 ? 2 : 1,
-      }));
+      .map((h) => {
+        const isNews = !/Show HN/i.test(h.title) && AI_NEWS_SIGNAL_RE.test(h.title);
+        return {
+          rawSignal: `[HN海外前哨] ${h.title}`,
+          sourceType: 'overseas_radar',
+          sourceUrl: h.url || `https://news.ycombinator.com/item?id=${h.objectID}`,
+          formula: isNews ? 'F8_NEWS' : 'F3_TREND',
+          leg: 'traffic',
+          trendBoost: (h.points || 0) >= 50 ? 2 : 1,
+        };
+      });
   } catch {
     return [];
   }
@@ -131,15 +135,17 @@ async function transformWithLlmIfEnabled(candidate, settings) {
     });
   }
 
-  const prompt = `你是短视频增长总编剧，请把下面的【原始技术/痛点信号】按“宽切口、具体老板/C端案例、零术语门槛”改造成1条抖音爆款选题，并按8维100分模型打分（1-5分）。
+  const prompt = `你是短视频内容编辑，请把下面的【原始技术/痛点信号】按“宽切口、具体老板/C端案例、零术语门槛”改造成1条抖音选题，并按8维100分模型打分（1-5分）。
 目标客群：${settings.targetAudience}
 原始信号：${candidate.rawSignal}
 要求：
-1. 标题前15字必须包含核心搜索词，且外行老板2秒看懂“跟我省钱/获客有什么关系”，绝不出现未翻译的英文黑话（如MCP/RAG/Agentic等）。
-2. coverText 控制在 12 个汉字以内，有冲突或反差数字。
-3. formulaCode 从 F1_IDENTITY, F2_DRAWER, F3_TREND, F4_COUNTER, F5_FRAMEWORK, F6_CROSS, F7_COMMENT 中选一个。
+1. 标题前15字必须包含核心搜索词，外行老板2秒看懂“跟我有什么关系”，绝不出现未翻译的英文黑话（如MCP/RAG/Agentic等）。
+2. coverText 控制在 12 个汉字以内，有具体数字或事实对比。
+3. formulaCode 从 F1_IDENTITY, F2_DRAWER, F3_TREND, F4_COUNTER, F5_FRAMEWORK, F6_CROSS, F7_COMMENT, F8_NEWS（AI实事解读）中选一个。
 4. legType 为 traffic（70%拉新引流腿）或 trust（30%主页连载承接腿）。
-5. 必须给出一句实测必曝的“真实次要缺点”。
+5. 必须给出一句实测必曝的“真实次要缺点/边界”。
+6. 标题与封面必须遵守克制叙述规则，严禁使用营销号腔（如：${MARKETING_TONE_BLACKLIST.slice(0, 14).join('、')} 等）：
+${TONE_RULES}
 
 请只输出严格JSON（不要Markdown以外的多余文字）：
 {

@@ -44,7 +44,8 @@
 | 数据与配置中心 | `studio/lib/db.mjs` | 本地 SQLite 持久化 `topics`、`scripts`、`scan_runs`、`settings`，保护 API Key 脱敏，内置高价值冷启动示范数据 |
 | 8 维过筛与诊断 | `studio/lib/scorer.mjs` | 执行本研究 8 维 100 分加权模型、4 条一票否决红线检查，以及发布后播放/转粉率异常诊断 |
 | 多源选题扫描器 | `studio/lib/scanner.mjs` | 并发拉取海外 AI 前哨（Hacker News / GitHub 热门仓库）+ 老板获客常青痛点轮巡池 + 手动灵感一键宽切口改造 |
-| 去 AI 味质检器 | `studio/lib/linter.mjs` | 8 项静态文本硬体检（零寒暄、零端水词、短句呼吸拍、因果链密度、自然频率、双面论证、硬收尾、搜推四位对齐）与一键净化 |
+| 去 AI 味质检器 | `studio/lib/linter.mjs` | 9 项静态文本硬体检（零寒暄、零端水词、短句呼吸拍、因果链密度、自然频率、双面论证、硬收尾、搜推四位对齐、无营销号腔）与一键净化 |
+| 结构与分类引擎 | `studio/lib/structures.mjs` | 14 种研究衍生结构按 10 类内容自动匹配，含 AI 实事类（S12），详见 [video_structures.md](video_structures.md) |
 | 双模式脚本工坊 | `studio/lib/script_engine.mjs` | 支持无 Key 即用公式引擎 + OpenAI 兼容大模型引擎；每天按配额（默认 1 篇，可调 1–5）自动精选生成数字人/真人双模式脚本并导出日报 |
 | CLI 状态适配器 | `studio/lib/douyin_cli.mjs` | 检测本地 `douyin-open-cli` 与同步自有已发作品做去重基线 |
 | 二期飞书预留 | `studio/lib/feishu.mjs` | 预留飞书自定义机器人 Webhook 卡片推送接口，二期开启即可每日定时推群 |
@@ -60,4 +61,4 @@
   node "e:\codex-all\viedio_study\studio\cli-daily.mjs" --quota 1
   ```
   自动执行当日扫描、100 分过筛、精选 1 个选题生成高质量脚本，并归档至 `e:\codex-all\viedio_study\studio\exports\YYYY-MM-DD\daily_pack.md`。
-- **接入外部大模型（可选）**：在网页端【策略配置与自动化】中填入 DeepSeek / 豆包 / OpenAI / 本地 Ollama 的 Base URL 与 API Key，即可从“内置研究公式引擎”无缝切换为“真大模型深度编剧 + 8 项硬核质检”。
+- **接入外部大模型（可选）**：在网页端【策略配置与自动化】中填入 DeepSeek / 豆包 / OpenAI / 本地 Ollama 的 Base URL 与 API Key，即可从“内置研究公式引擎”无缝切换为“真大模型深度编剧 + 9 项硬核质检”。14 种研究衍生结构按 10 类内容自动匹配，含 AI 实事类。

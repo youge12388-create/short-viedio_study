@@ -25,6 +25,8 @@ const state = {
   scripts: [],
   selectedScriptId: null,
   isEditingScript: false,
+  structures: [],
+  contentTypes: {},
   settings: null,
   douyinCli: null,
 };
@@ -227,12 +229,27 @@ async function runTodayPipelineFromHero(e) {
   }
 }
 
+async function loadStructures() {
+  const data = await apiFetch('/api/structures');
+  state.structures = data.structures || [];
+  state.contentTypes = data.contentTypes || {};
+  const typeSel = document.getElementById('topicTypeFilter');
+  if (typeSel) {
+    const cur = typeSel.value || 'all';
+    typeSel.innerHTML = `<option value="all">全部类型</option>${Object.values(state.contentTypes)
+      .map((ct) => `<option value="${escapeHtml(ct.code)}">${escapeHtml(ct.name)}</option>`)
+      .join('')}`;
+    typeSel.value = cur;
+  }
+}
+
 /* ==================== 视图 2：选题库 ==================== */
 async function loadTopics() {
   const q = document.getElementById('topicSearchInput').value.trim();
   const leg = document.getElementById('topicLegFilter').value;
+  const contentType = document.getElementById('topicTypeFilter')?.value || 'all';
   const status = document.getElementById('topicStatusFilter').value;
-  const qs = new URLSearchParams({ q, leg, tier: state.tierFilter, status }).toString();
+  const qs = new URLSearchParams({ q, leg, tier: state.tierFilter, contentType, status }).toString();
   const data = await apiFetch(`/api/topics?${qs}`);
   state.topics = data.topics || [];
   renderTopics();
@@ -251,6 +268,8 @@ function renderTopics() {
       const scoreClass = vetoed || t.totalScore < 65 ? 'low' : t.totalScore >= 80 ? 'high' : 'mid';
       const expanded = state.expandedTopicIds.has(t.id);
       const legLabel = t.legType === 'trust' ? '承接腿' : '引流腿';
+      const recSt = state.structures.find((s) => s.code === t.recommendedStructureCode);
+      const recLabel = recSt ? `${recSt.code} ${recSt.name}` : (t.recommendedStructureCode || '自动匹配');
 
       const dimsHtml = Object.entries(DIM_LABELS)
         .map(([k, label]) => {
@@ -271,6 +290,7 @@ function renderTopics() {
             <div class="topic-row-title">${escapeHtml(t.title)}</div>
             <div class="topic-row-sub">
               <span class="tag ${t.legType === 'trust' ? 'tag-green' : 'tag-indigo'}">${legLabel}</span>
+              <span class="tag">${escapeHtml(t.contentTypeName || '老板落地案例')}</span>
               <span>${escapeHtml(t.formulaName)}</span>
               <span>封面：${escapeHtml(t.coverText)}</span>
               ${t.status === 'scripted' ? '<span class="tag tag-green">已出脚本</span>' : ''}
@@ -286,6 +306,7 @@ function renderTopics() {
 
         <div class="topic-drawer">
           <div class="drawer-meta-lines">
+            <div><strong>推荐结构：</strong>${escapeHtml(recLabel)}</div>
             <div><strong>原始信号：</strong>${escapeHtml(t.rawSignal)}</div>
             <div><strong>切入与缺点：</strong>${escapeHtml(t.coreAngle)}</div>
             <div><strong>搜索词：</strong>${escapeHtml((t.seoKeywords || []).join('、'))}</div>
@@ -420,6 +441,18 @@ function renderScriptWorkspace(script) {
   const mainEl = document.getElementById('workshopMain');
   const isAvatar = script.presenterMode === 'avatar';
   const editing = state.isEditingScript;
+  const stObj = state.structures.find((s) => s.code === script.structureCode);
+  const ctName = state.contentTypes[script.contentType]?.name || '';
+  const structureLabel = script.structureCode
+    ? `${script.structureCode} ${script.structureName || stObj?.name || ''}`
+    : script.hookType;
+  const structureOptionsHtml = [
+    '<option value="">自动匹配结构</option>',
+    ...state.structures.map(
+      (st) =>
+        `<option value="${escapeHtml(st.code)}" ${script.structureCode === st.code ? 'selected' : ''}>${escapeHtml(st.code)} ${escapeHtml(st.name)}</option>`
+    ),
+  ].join('');
 
   mainEl.innerHTML = `
     <div class="stage-toolbar">
@@ -432,6 +465,9 @@ function renderScriptWorkspace(script) {
           <option value="short_60s" ${script.durationTier === 'short_60s' ? 'selected' : ''}>60秒短片</option>
           <option value="mid_2_4m" ${script.durationTier === 'mid_2_4m' ? 'selected' : ''}>2-4分实测</option>
           <option value="long_5_10m" ${script.durationTier === 'long_5_10m' ? 'selected' : ''}>5-10分深度</option>
+        </select>
+        <select id="wsStructureSelect" class="compact-select">
+          ${structureOptionsHtml}
         </select>
         <button type="button" class="btn btn-ghost btn-sm" id="btnRegenScript">↻ 重生成</button>
         <button type="button" class="btn btn-ghost btn-sm" id="btnToggleEdit">${editing ? '取消编辑' : '编辑台词'}</button>
@@ -454,13 +490,15 @@ function renderScriptWorkspace(script) {
 
     <div class="stage-tags">
       <span class="tag tag-indigo">封面：${escapeHtml(script.coverText)}</span>
+      <span class="tag">${escapeHtml(structureLabel)}</span>
+      ${ctName ? `<span class="tag">${escapeHtml(ctName)}</span>` : ''}
       <span class="tag">${escapeHtml((script.hashtags || []).join(' '))}</span>
-      <span class="tag">${escapeHtml(script.hookType)}</span>
     </div>
 
     <details class="pack-more">
       <summary>备选标题、必念检索词与混音参数</summary>
       <div class="pack-more-body">
+        ${stObj?.basis ? `<div><strong>研究依据：</strong>${escapeHtml(stObj.basis)}</div>` : ''}
         <div><strong>备选标题：</strong>${escapeHtml((script.titleOptions || []).slice(1).join(' ｜ '))}</div>
         <div><strong>前30秒 ASR 必念词：</strong>${escapeHtml((script.asrKeywords || []).join('、'))}</div>
         <div><strong>混音标准：</strong>${escapeHtml(script.bgmMixGuide)}</div>
@@ -531,12 +569,13 @@ function renderScriptWorkspace(script) {
   document.getElementById('btnRegenScript').onclick = async () => {
     const mode = document.getElementById('wsModeSelect').value;
     const tier = document.getElementById('wsTierSelect').value;
+    const structureCode = document.getElementById('wsStructureSelect')?.value || '';
     const btn = document.getElementById('btnRegenScript');
     setBusy(btn, true, '生成中...');
     try {
       const res = await apiFetch('/api/scripts/generate', {
         method: 'POST',
-        body: JSON.stringify({ topicId: script.topicId, presenterMode: mode, durationTier: tier }),
+        body: JSON.stringify({ topicId: script.topicId, presenterMode: mode, durationTier: tier, structureCode }),
       });
       state.selectedScriptId = res.script.id;
       state.isEditingScript = false;
@@ -751,7 +790,7 @@ function bindEvents() {
     });
   });
 
-  ['topicLegFilter', 'topicStatusFilter'].forEach((id) => {
+  ['topicLegFilter', 'topicTypeFilter', 'topicStatusFilter'].forEach((id) => {
     document.getElementById(id).addEventListener('change', loadTopics);
   });
   document.getElementById('topicSearchInput').addEventListener('input', () => {
@@ -883,4 +922,4 @@ function bindEvents() {
 }
 
 bindEvents();
-loadDashboard().catch((err) => showToast(err.message, 'error'));
+Promise.all([loadStructures(), loadDashboard()]).catch((err) => showToast(err.message, 'error'));

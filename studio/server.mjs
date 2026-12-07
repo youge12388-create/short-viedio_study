@@ -26,6 +26,7 @@ import { runTopicScan, transformManualIdea } from './lib/scanner.mjs';
 import { diagnosePerformance } from './lib/scorer.mjs';
 import { generateScriptForTopic, runDailyPipeline, scriptToMarkdown } from './lib/script_engine.mjs';
 import { ensureSeedData } from './lib/seed.mjs';
+import { CONTENT_TYPES, STRUCTURES } from './lib/structures.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -113,6 +114,17 @@ async function handleApi(req, res, url) {
     });
   }
 
+  // Structures catalog
+  if (method === 'GET' && pathname === '/api/structures') {
+    const structures = Object.values(STRUCTURES).map(({ code, name, basis, fitTypes }) => ({
+      code,
+      name,
+      basis,
+      fitTypes,
+    }));
+    return sendJson(res, 200, { ok: true, structures, contentTypes: CONTENT_TYPES });
+  }
+
   // Daily pipeline
   if (method === 'POST' && pathname === '/api/pipeline/run') {
     const body = await readJsonBody(req);
@@ -135,6 +147,7 @@ async function handleApi(req, res, url) {
       status: url.searchParams.get('status') || 'all',
       leg: url.searchParams.get('leg') || 'all',
       tier: url.searchParams.get('tier') || 'all',
+      contentType: url.searchParams.get('contentType') || 'all',
       q: url.searchParams.get('q') || '',
     });
     return sendJson(res, 200, { ok: true, topics });
@@ -198,6 +211,7 @@ async function handleApi(req, res, url) {
       topicId,
       presenterMode: body.presenterMode,
       durationTier: body.durationTier,
+      structureCode: body.structureCode || '',
     });
     return sendJson(res, 200, { ok: true, script });
   }
@@ -229,11 +243,14 @@ async function handleApi(req, res, url) {
       const nextSegments = Array.isArray(body.segments) ? body.segments : existing.segments;
       const avatarTtsText = nextSegments.map((s) => s.spokenText || '').join('\n\n');
       const cleanSpokenText = nextSegments.map((s) => stripTtsTags(s.spokenText || '')).join('\n\n');
-      const lintReport = lintScript({
-        ...existing,
-        segments: nextSegments,
-        cleanSpokenText,
-      });
+      const lintReport = lintScript(
+        {
+          ...existing,
+          segments: nextSegments,
+          cleanSpokenText,
+        },
+        { contentType: existing.contentType }
+      );
       const updated = updateScriptContent(id, {
         segments: nextSegments,
         avatarTtsText,
@@ -244,14 +261,17 @@ async function handleApi(req, res, url) {
     }
 
     if (method === 'POST' && action === 'purify') {
-      const purified = purifySegments(existing.segments);
+      const purified = purifySegments(existing.segments, { contentType: existing.contentType });
       const avatarTtsText = purified.map((s) => s.spokenText || '').join('\n\n');
       const cleanSpokenText = purified.map((s) => stripTtsTags(s.spokenText || '')).join('\n\n');
-      const lintReport = lintScript({
-        ...existing,
-        segments: purified,
-        cleanSpokenText,
-      });
+      const lintReport = lintScript(
+        {
+          ...existing,
+          segments: purified,
+          cleanSpokenText,
+        },
+        { contentType: existing.contentType }
+      );
       const updated = updateScriptContent(id, {
         segments: purified,
         avatarTtsText,
