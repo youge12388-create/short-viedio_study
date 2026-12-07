@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>游sir · AI 获客工坊</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">AI</div>
+        <span class="brand-title">AI 获客工坊</span>
+        <span class="brand-pill" id="brandSub">游sir说AI落地</span>
+      </div>
+
+      <nav class="nav-tabs" role="tablist">
+        <button class="nav-tab active" data-tab="dashboard" role="tab">今日</button>
+        <button class="nav-tab" data-tab="topics" role="tab">选题库</button>
+        <button class="nav-tab" data-tab="scripts" role="tab">脚本</button>
+        <button class="nav-tab" data-tab="settings" role="tab">设置</button>
+      </nav>
+
+      <div class="topbar-right">
+        <button type="button" class="engine-pill" id="engineStatusPill" title="点击配置大模型">
+          <span class="engine-dot"></span>
+          <span id="engineStatusText">公式引擎</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-container">
+      <!-- 视图 1：今日（单一主焦点） -->
+      <section class="tab-panel active" id="panel-dashboard">
+        <div class="metric-strip" id="metricStrip"></div>
+
+        <div class="hero-stage" id="heroStage">
+          <div class="empty-state">加载中...</div>
+        </div>
+
+        <div class="quick-capture">
+          <div class="section-label">新灵感转选题</div>
+          <form id="manualIdeaForm" class="manual-inline-form">
+            <div class="manual-inline-row">
+              <input
+                type="text"
+                id="manualRawIdea"
+                placeholder="输入业务痛点、新工具或同行标题，回车转化入库…"
+                required
+              />
+              <button type="submit" class="btn btn-secondary" id="btnManualTransform">转化入库</button>
+            </div>
+            <details class="inline-advanced">
+              <summary>指定公式与定位</summary>
+              <div class="inline-advanced-grid">
+                <select id="manualFormula">
+                  <option value="">自动匹配公式</option>
+                  <option value="F1_IDENTITY">身份对号入座</option>
+                  <option value="F2_DRAWER">清单抽屉对比</option>
+                  <option value="F3_TREND">起风借势实测</option>
+                  <option value="F4_COUNTER">反例打脸拆解</option>
+                  <option value="F5_FRAMEWORK">升维框架连载</option>
+                  <option value="F6_CROSS">跨界场景嫁接</option>
+                </select>
+                <select id="manualLeg">
+                  <option value="">自动判断双腿</option>
+                  <option value="traffic">引流腿（拉新）</option>
+                  <option value="trust">承接腿（连载）</option>
+                </select>
+              </div>
+            </details>
+          </form>
+        </div>
+
+        <div class="foot-activity">
+          <details class="activity-drawer" id="activityDrawer">
+            <summary>
+              <span id="latestRunSummary">最近更新：加载中...</span>
+              <button type="button" class="btn-link" id="btnQuickScan">扫描题库</button>
+            </summary>
+            <div id="recentRunsList" class="runs-list"></div>
+          </details>
+        </div>
+      </section>
+
+      <!-- 视图 2：选题库（紧凑列表 + 行内渐进展开） -->
+      <section class="tab-panel" id="panel-topics">
+        <div class="view-header-bar">
+          <div class="filter-group">
+            <div class="segmented-control" id="tierSegmented">
+              <button type="button" class="seg-btn active" data-tier="all">全部</button>
+              <button type="button" class="seg-btn" data-tier="do_now">≥80 立刻做</button>
+              <button type="button" class="seg-btn" data-tier="optimize">改后做</button>
+              <button type="button" class="seg-btn" data-tier="drop">已拦截</button>
+            </div>
+            <select id="topicLegFilter" class="compact-select">
+              <option value="all">全部定位</option>
+              <option value="traffic">引流腿</option>
+              <option value="trust">承接腿</option>
+            </select>
+            <select id="topicStatusFilter" class="compact-select">
+              <option value="all">全部状态</option>
+              <option value="pending">待写稿</option>
+              <option value="scripted">已出脚本</option>
+              <option value="published">已复盘</option>
+            </select>
+            <input type="search" id="topicSearchInput" class="compact-search" placeholder="搜索选题…" />
+          </div>
+          <button type="button" class="btn btn-primary" id="btnScanTopics">扫描新选题</button>
+        </div>
+
+        <div id="topicsList" class="topics-list"></div>
+      </section>
+
+      <!-- 视图 3：脚本（纯净导演阅读态 + 极简质检） -->
+      <section class="tab-panel" id="panel-scripts">
+        <div class="workshop-layout">
+          <aside class="script-list-pane">
+            <div class="pane-head">
+              <span>脚本列表</span>
+              <span class="count-pill" id="scriptCountBadge">0</span>
+            </div>
+            <div id="scriptsSidebarList" class="script-nav-list"></div>
+          </aside>
+
+          <section class="script-stage-pane" id="workshopMain">
+            <div class="empty-state">请从左侧选择脚本，或在选题库点击“写脚本”。</div>
+          </section>
+
+          <aside class="linter-pane" id="workshopLinter">
+            <div class="pane-head">
+              <span>8项体检</span>
+            </div>
+            <div id="linterPanelBody">
+              <div class="empty-state">选中脚本后显示</div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 视图 4：设置（单列居中 + 渐进式披露） -->
+      <section class="tab-panel" id="panel-settings">
+        <form id="settingsForm" class="settings-single-col">
+          <div class="settings-section">
+            <h2 class="settings-heading">创作偏好</h2>
+            <div class="settings-grid-two">
+              <label class="field">
+                <span>账号名称</span>
+                <input type="text" name="accountName" id="cfgAccountName" />
+              </label>
+
+              <div class="field">
+                <span>每日精选篇数</span>
+                <div class="segmented-control quota-seg" id="quotaSegmented">
+                  <button type="button" class="seg-btn" data-val="1">1</button>
+                  <button type="button" class="seg-btn" data-val="2">2</button>
+                  <button type="button" class="seg-btn" data-val="3">3</button>
+                  <button type="button" class="seg-btn" data-val="4">4</button>
+                  <button type="button" class="seg-btn" data-val="5">5</button>
+                </div>
+                <input type="hidden" id="cfgDailyQuota" value="1" />
+              </div>
+
+              <div class="field">
+                <span>默认出镜</span>
+                <div class="segmented-control mode-seg" id="defaultModeSegmented">
+                  <button type="button" class="seg-btn" data-val="avatar">数字人 + 录屏</button>
+                  <button type="button" class="seg-btn" data-val="real_person">真人 + 画中画</button>
+                </div>
+                <input type="hidden" id="cfgDefaultMode" value="avatar" />
+              </div>
+
+              <label class="field">
+                <span>默认时长</span>
+                <select name="defaultDurationTier" id="cfgDefaultTier">
+                  <option value="short_60s">60秒短片</option>
+                  <option value="mid_2_4m">2-4分实测</option>
+                  <option value="long_5_10m">5-10分深度</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span>主页连载名</span>
+                <input type="text" name="seriesTitle" id="cfgSeriesTitle" />
+              </label>
+
+              <label class="field">
+                <span>下期期数</span>
+                <input type="number" name="seriesNextEpisode" id="cfgSeriesEp" min="1" />
+              </label>
+
+              <label class="field field-full">
+                <span>目标客群</span>
+                <input type="text" name="targetAudience" id="cfgTargetAudience" />
+              </label>
+
+              <label class="field field-full">
+                <span>获客引导语</span>
+                <textarea name="conversionCta" id="cfgConversionCta" rows="2"></textarea>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-row-head">
+              <div>
+                <h2 class="settings-heading" style="margin:0;">外部大模型</h2>
+                <span class="settings-sub" id="llmSwitchSub">未启用 · 使用内置公式引擎</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="cfgLlmEnabled" />
+                <span class="toggle-track"></span>
+              </label>
+            </div>
+
+            <div class="settings-grid-two llm-body hidden" id="llmConfigBody">
+              <label class="field">
+                <span>服务商预设</span>
+                <select id="cfgLlmPreset">
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="doubao">火山方舟 / 豆包</option>
+                  <option value="openai">OpenAI 兼容</option>
+                  <option value="ollama">本地 Ollama</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>模型名称</span>
+                <input type="text" id="cfgLlmModel" placeholder="deepseek-chat" />
+              </label>
+              <label class="field field-full">
+                <span>API Base URL</span>
+                <input type="text" id="cfgLlmBaseUrl" placeholder="https://api.deepseek.com/v1" />
+              </label>
+              <label class="field field-full">
+                <span>API Key</span>
+                <input type="password" id="cfgLlmApiKey" placeholder="输入 sk-... 新密钥或保留掩码" autocomplete="off" />
+              </label>
+              <div class="field-full inline-bar">
+                <button type="button" class="btn btn-ghost btn-sm" id="btnTestLlm">测试连接</button>
+                <span class="muted-note" id="llmTestResult"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h2 class="settings-heading">自动化与集成</h2>
+
+            <details class="settings-drawer">
+              <summary>
+                <span>每日定时与飞书推送</span>
+                <span class="drawer-status" id="scheduleSummaryStatus">未开启</span>
+              </summary>
+              <div class="drawer-body settings-grid-two">
+                <div class="field">
+                  <span>开启每日定时</span>
+                  <label class="toggle-switch" style="margin-top:4px;">
+                    <input type="checkbox" id="cfgScheduleEnabled" />
+                    <span class="toggle-track"></span>
+                  </label>
+                </div>
+                <label class="field">
+                  <span>执行时间</span>
+                  <input type="time" id="cfgScheduleTime" />
+                </label>
+                <label class="field field-full">
+                  <span>飞书 Webhook（二期预留）</span>
+                  <input type="text" id="cfgFeishuWebhook" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
+                </label>
+                <div class="field-full inline-bar">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnTestFeishu">测试飞书</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnCopySchedulerCmd">复制计划任务命令</button>
+                </div>
+              </div>
+            </details>
+
+            <details class="settings-drawer">
+              <summary>
+                <span>抖音官方 CLI (v1.0.12)</span>
+                <span class="drawer-status" id="cliInstallBadge">检测中</span>
+              </summary>
+              <div class="drawer-body">
+                <div id="cliStatusBox" class="muted-note" style="margin-bottom:10px;"></div>
+                <div class="inline-bar">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnSyncDouyinCli">同步自有作品</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnCopyCliInstall">复制安装命令</button>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <div class="settings-submit-bar">
+            <button type="submit" class="btn btn-primary" id="btnSaveSettings">保存设置</button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <!-- 数据复盘弹窗 -->
+  <div class="modal-backdrop hidden" id="feedbackModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>数据复盘诊断</h3>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnCloseFeedback">✕</button>
+      </div>
+      <form id="feedbackForm" class="settings-grid-two">
+        <input type="hidden" id="fbTopicId" />
+        <p class="field-full muted-note" id="fbTopicTitle"></p>
+        <label class="field">
+          <span>7日播放量</span>
+          <input type="number" id="fbViews" min="0" required placeholder="3200" />
+        </label>
+        <label class="field">
+          <span>新增粉丝</span>
+          <input type="number" id="fbFollowers" min="0" required placeholder="18" />
+        </label>
+        <label class="field field-full">
+          <span>反馈备注</span>
+          <input type="text" id="fbNotes" placeholder="例如：评论说BGM太吵 / 问怎么合作" />
+        </label>
+        <div class="field-full" style="display:flex; justify-content:flex-end;">
+          <button type="submit" class="btn btn-primary">生成诊断</button>
+        </div>
+      </form>
+      <div id="fbDiagnosisResult" class="diagnosis-result hidden"></div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

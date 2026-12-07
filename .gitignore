@@ -1,0 +1,4 @@
+studio/data/
+studio/exports/
+*.log
+node_modules/
