@@ -17,7 +17,7 @@ export async function sendFeishuCard({ webhookUrl, title, markdownContent }) {
       config: { wide_screen_mode: true },
       header: {
         template: 'indigo',
-        title: { tag: 'plain_text', content: title || '抖音 AI 爆款获客日报' },
+        title: { tag: 'plain_text', content: title || '每日优质选题精选' },
       },
       elements: [
         {

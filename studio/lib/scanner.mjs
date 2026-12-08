@@ -1,70 +1,95 @@
 import { getRawSettings, insertScanRun, insertTopic, listTopics } from './db.mjs';
-import { FORMULAS, evaluateVetoAndTier, transformSignalByRule } from './scorer.mjs';
+import {
+  FORMULAS,
+  evaluateAiFit,
+  evaluateVetoAndTier,
+  transformSignalByRule,
+} from './scorer.mjs';
 import { callOpenAiCompatible, extractJsonBlock, isLiveLlmReady } from './llm_client.mjs';
 import { syncOwnVideoTitles } from './douyin_cli.mjs';
-import { AI_NEWS_SIGNAL_RE, MARKETING_TONE_BLACKLIST, TONE_RULES } from './structures.mjs';
+import {
+  AI_NEWS_SIGNAL_RE,
+  MARKETING_TONE_BLACKLIST,
+  TOPIC_ZONES,
+  TONE_RULES,
+  classifyTopicZone,
+} from './structures.mjs';
 
-const EVERGREEN_BOSS_POOL = [
+const EVERGREEN_TOPIC_POOL = [
   {
-    rawSignal: '中小企业招不到熟练报价员，新人把200份历史Excel报价单和材料价格核对半天才敢报给客户',
-    sourceType: 'evergreen_boss',
-    formula: 'F5_FRAMEWORK',
-    leg: 'trust',
-    trendBoost: 0,
-  },
-  {
-    rawSignal: '实体店和B2B老板晚上9点后微信/私信没人回，白白丢掉三成咨询客户，请夜班客服每月多花6000块',
-    sourceType: 'evergreen_boss',
-    formula: 'F1_IDENTITY',
-    leg: 'traffic',
-    trendBoost: 1,
-  },
-  {
-    rawSignal: '销售每天拜访完客户懒得填CRM，老板永远不知道哪个单子卡在哪一步，用语音转结构化客户跟进表',
-    sourceType: 'evergreen_boss',
-    formula: 'F1_IDENTITY',
-    leg: 'traffic',
-    trendBoost: 0,
-  },
-  {
-    rawSignal: '小公司法务外包太贵，老板自己签采购合同看不懂违约坑，用AI逐条标红高风险条款对比模板',
-    sourceType: 'evergreen_boss',
+    rawSignal: '工具越装越多反而效率下降的悖论：为什么团队买了十几个提效软件后，每天沟通和切换的时间反而翻倍',
+    sourceType: 'evergreen_pool',
     formula: 'F4_COUNTER',
     leg: 'traffic',
     trendBoost: 1,
   },
   {
-    rawSignal: '一人公司与C端自媒体每天翻几十个网站盯同行动态，用免费AI定时摘要把2小时压缩到5分钟',
-    sourceType: 'evergreen_boss',
-    formula: 'F1_IDENTITY',
-    leg: 'traffic',
-    trendBoost: 1,
-  },
-  {
-    rawSignal: '老板自己不敢面对镜头拍短视频又怕请代运营割韭菜，用数字人小窗+电脑真实实操录屏低成本获客',
-    sourceType: 'evergreen_boss',
-    formula: 'F4_COUNTER',
-    leg: 'traffic',
-    trendBoost: 2,
-  },
-  {
-    rawSignal: '电商与外贸小团队批量处理英文询盘和发票对账，对比5个免费国产AI谁最不瞎编数字',
-    sourceType: 'evergreen_boss',
+    rawSignal: '长文档与跨渠道行业资料快速交叉核验：对比人工通读与用大模型辅助提炼关键分歧点的真实准确率落差',
+    sourceType: 'evergreen_pool',
     formula: 'F2_DRAWER',
     leg: 'traffic',
     trendBoost: 1,
   },
   {
-    rawSignal: '老板花几万块买的传统ERP和企服没人用，用轻量化AI工作流+飞书/表格7天搭出能落地的跟单看板',
-    sourceType: 'evergreen_boss',
+    rawSignal: '内容平台算法从单纯追求完播率转向长期观看满意度后，标题党和纯快节奏剪辑为什么越来越难持续跑量',
+    sourceType: 'evergreen_pool',
     formula: 'F5_FRAMEWORK',
     leg: 'trust',
     trendBoost: 1,
   },
+  {
+    rawSignal: '为什么很多看着很热闹的新商业模式算不过来复购账：拆解获客热闹背后被忽略的三项隐性履约成本',
+    sourceType: 'evergreen_pool',
+    formula: 'F4_COUNTER',
+    leg: 'trust',
+    trendBoost: 0,
+  },
+  {
+    rawSignal: '日常高频消费决策里的参数陷阱：同价位家电与数码产品宣传页上写得最满的指标，哪几项在真实使用里感知极弱',
+    sourceType: 'evergreen_pool',
+    formula: 'F2_DRAWER',
+    leg: 'traffic',
+    trendBoost: 1,
+  },
+  {
+    rawSignal: '个体创作者如何建立不被同质化洗稿稀释的判断框架：从收集信息到形成独家立场的四步筛选习惯',
+    sourceType: 'evergreen_pool',
+    formula: 'F5_FRAMEWORK',
+    leg: 'trust',
+    trendBoost: 0,
+  },
+  {
+    rawSignal: '开源轻量小工具对比大厂全家桶的真实取舍：哪些场景用轻工具一周省下大量时间，哪些场景反而踩进维护坑',
+    sourceType: 'evergreen_pool',
+    formula: 'F3_TREND',
+    leg: 'traffic',
+    trendBoost: 1,
+  },
+  {
+    rawSignal: '信息检索方式变了之后，怎么快速识别网络结论里的二手搬运噪音，把调研时间缩到原来三分之一',
+    sourceType: 'evergreen_pool',
+    formula: 'F1_IDENTITY',
+    leg: 'traffic',
+    trendBoost: 1,
+  },
+  {
+    rawSignal: '线下服务业门店口碑两极分化的底层原因：标准化流程与人情体验之间那条容易踩空的边界',
+    sourceType: 'evergreen_pool',
+    formula: 'F6_CROSS',
+    leg: 'traffic',
+    trendBoost: 0,
+  },
+  {
+    rawSignal: '职场新人做项目复盘最容易犯的错误：把流水账当成果展示，用因果链拆解一件事到底做对了哪一步',
+    sourceType: 'evergreen_pool',
+    formula: 'F5_FRAMEWORK',
+    leg: 'trust',
+    trendBoost: 0,
+  },
 ];
 
 async function fetchHackerNewsSignals() {
-  const url = 'https://hn.algolia.com/api/v1/search_by_date?query=AI%20agent%20OR%20workflow%20OR%20automation&tags=story&hitsPerPage=6';
+  const url = 'https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=8';
   try {
     const resp = await fetch(url, { signal: AbortSignal.timeout(5500) });
     if (!resp.ok) return [];
@@ -81,7 +106,7 @@ async function fetchHackerNewsSignals() {
           sourceUrl: h.url || `https://news.ycombinator.com/item?id=${h.objectID}`,
           formula: isNews ? 'F8_NEWS' : 'F3_TREND',
           leg: 'traffic',
-          trendBoost: (h.points || 0) >= 50 ? 2 : 1,
+          trendBoost: (h.points || 0) >= 80 ? 2 : 1,
         };
       });
   } catch {
@@ -91,12 +116,12 @@ async function fetchHackerNewsSignals() {
 
 async function fetchGitHubSignals() {
   const since = new Date(Date.now() - 21 * 86400 * 1000).toISOString().slice(0, 10);
-  const url = `https://api.github.com/search/repositories?q=ai+agent+automation+created:>${since}&sort=stars&order=desc&per_page=5`;
+  const url = `https://api.github.com/search/repositories?q=stars:>120+created:>${since}&sort=stars&order=desc&per_page=6`;
   try {
     const resp = await fetch(url, {
       signal: AbortSignal.timeout(5500),
       headers: {
-        'User-Agent': 'Douyin-AI-Growth-Studio/1.0',
+        'User-Agent': 'Topic-Copy-Studio/2.0',
         Accept: 'application/vnd.github+json',
       },
     });
@@ -104,12 +129,12 @@ async function fetchGitHubSignals() {
     const json = await resp.json();
     const items = Array.isArray(json?.items) ? json.items : [];
     return items.slice(0, 3).map((repo) => ({
-      rawSignal: `[GitHub开源起风 ★${repo.stargazers_count}] ${repo.name}: ${(repo.description || 'AI automation workflow tool').slice(0, 100)}`,
+      rawSignal: `[GitHub开源起风 ★${repo.stargazers_count}] ${repo.name}: ${(repo.description || 'Open source utility project').slice(0, 100)}`,
       sourceType: 'overseas_radar',
       sourceUrl: repo.html_url || '',
       formula: 'F3_TREND',
       leg: 'traffic',
-      trendBoost: (repo.stargazers_count || 0) >= 200 ? 2 : 1,
+      trendBoost: (repo.stargazers_count || 0) >= 300 ? 2 : 1,
     }));
   } catch {
     return [];
@@ -135,35 +160,42 @@ async function transformWithLlmIfEnabled(candidate, settings) {
     });
   }
 
-  const prompt = `你是短视频内容编辑，请把下面的【原始技术/痛点信号】按“宽切口、具体老板/C端案例、零术语门槛”改造成1条抖音选题，并按8维100分模型打分（1-5分）。
-目标客群：${settings.targetAudience}
-原始信号：${candidate.rawSignal}
-要求：
-1. 标题前15字必须包含核心搜索词，外行老板2秒看懂“跟我有什么关系”，绝不出现未翻译的英文黑话（如MCP/RAG/Agentic等）。
-2. coverText 控制在 12 个汉字以内，有具体数字或事实对比。
-3. formulaCode 从 F1_IDENTITY, F2_DRAWER, F3_TREND, F4_COUNTER, F5_FRAMEWORK, F6_CROSS, F7_COMMENT, F8_NEWS（AI实事解读）中选一个。
-4. legType 为 traffic（70%拉新引流腿）或 trust（30%主页连载承接腿）。
-5. 必须给出一句实测必曝的“真实次要缺点/边界”。
-6. 标题与封面必须遵守克制叙述规则，严禁使用营销号腔（如：${MARKETING_TONE_BLACKLIST.slice(0, 14).join('、')} 等）：
+  const zoneListStr = Object.values(TOPIC_ZONES)
+    .map((z) => `${z.code}(${z.name})`)
+    .join('、');
+
+  const prompt = `你是专业视频选题编辑，请把下面的【原始选题线索】提炼为 1 条结构清晰、宽切口、零黑话的优质视频选题，并客观评估它属于哪个选题区域、以及是否适合自然结合 AI 视角。
+【核心铁律】
+1. 100% 尊重原始线索的话题本质与主体！严禁把无关话题强行扭曲成“AI获客”、“AI落地”、“小老板省客服工资”等固定套话！
+2. 标题要让圈外人 2 秒看懂“和我有什么关系”，严禁出现未解释的专业术语（如 MCP/RAG/Agentic/Embedding 等）。
+3. coverText 控制在 12 个汉字以内，简洁有力。
+4. topicZone 必须从以下 5 个选题区域选 1 个：${zoneListStr}。
+5. aiFitScore（0-100整数）：客观打分这个选题与 AI 自然结合的契合度。如果话题本身是科技/AI/信息处理/效率测评，可给 75-96 分并写清自然的切入角度 aiCombineAngle；如果话题是纯线下生活、情绪、独立商业现象，请诚实给 35-65 分并在 aiCombineAngle 写“建议保持原题独立视角，无需强行嫁接 AI”。
+6. 标题与封面必须遵守克制叙述规范，严禁使用营销号腔（如：${MARKETING_TONE_BLACKLIST.slice(0, 14).join('、')} 等）：
 ${TONE_RULES}
 
-请只输出严格JSON（不要Markdown以外的多余文字）：
+原始线索：${candidate.rawSignal}
+
+请只输出严格 JSON（不要多余解释）：
 {
-  "title": "宽切口主标题",
-  "coverText": "12字内开屏大字",
+  "title": "忠于原题的宽切口主标题",
+  "coverText": "12字内封面短句",
+  "topicZone": "tech_trend",
+  "aiFitScore": 85,
+  "aiCombineAngle": "客观说明如何自然结合 AI，或说明建议保持原题视角",
   "formulaCode": "F1_IDENTITY",
   "legType": "traffic",
-  "audienceTag": "老板降本获客 或 老板+C端双通吃 或 C端个体提效",
-  "seoKeywords": ["关键词1", "关键词2", "关键词3"],
-  "coreAngle": "核心判断 + 主动自曝的次要缺点",
+  "audienceTag": "目标读者群描述",
+  "seoKeywords": ["核心词1", "核心词2", "核心词3"],
+  "coreAngle": "核心思考切口 + 主动交代的局限或反常识边界",
   "scores": {
     "A": {"score": 4, "reason": "..."},
     "B": {"score": 5, "reason": "..."},
-    "I": {"score": 5, "reason": "..."},
+    "I": {"score": 4, "reason": "..."},
     "M": {"score": 4, "reason": "..."},
     "diff": {"score": 4, "reason": "..."},
-    "utility": {"score": 5, "reason": "..."},
-    "fit": {"score": 5, "reason": "..."},
+    "utility": {"score": 4, "reason": "..."},
+    "fit": {"score": 4, "reason": "..."},
     "pack": {"score": 4, "reason": "..."}
   }
 }`;
@@ -172,18 +204,30 @@ ${TONE_RULES}
     const raw = await callOpenAiCompatible({
       llmProvider: settings.llmProvider,
       messages: [
-        { role: 'system', content: '你只输出严格合法的 JSON 对象，禁止端水套话与黑话。' },
+        { role: 'system', content: '你只输出严格合法的 JSON 对象，严禁强行套用固定套话或营销号腔。' },
         { role: 'user', content: prompt },
       ],
-      temperature: 0.55,
+      temperature: 0.45,
       timeoutMs: 25000,
     });
     const parsed = extractJsonBlock(raw);
     const fCode = FORMULAS[parsed.formulaCode] ? parsed.formulaCode : (candidate.formula || 'F1_IDENTITY');
-    const coverText = String(parsed.coverText || '').trim().slice(0, 12) || 'AI帮你省1个人工';
+    const title = String(parsed.title || '').trim() || candidate.rawSignal.slice(0, 28);
+    const coverText = String(parsed.coverText || '').trim().slice(0, 12) || '看清真实边界';
+    const topicZone = TOPIC_ZONES[parsed.topicZone]
+      ? parsed.topicZone
+      : classifyTopicZone({ rawSignal: candidate.rawSignal, title });
+
+    const ruleAiFit = evaluateAiFit({ rawSignal: candidate.rawSignal, title, topicZone });
+    const parsedAiScore = Number(parsed.aiFitScore);
+    const aiFitScore = Number.isFinite(parsedAiScore)
+      ? Math.min(100, Math.max(0, Math.round(parsedAiScore)))
+      : ruleAiFit.aiFitScore;
+    const aiCombineAngle = String(parsed.aiCombineAngle || '').trim() || ruleAiFit.aiCombineAngle;
+
     const scores = parsed.scores || {};
     const { totalScore, vetoFlags, tierDecision } = evaluateVetoAndTier({
-      title: String(parsed.title || candidate.rawSignal),
+      title,
       coverText,
       scores,
       coreAngle: parsed.coreAngle || '',
@@ -194,13 +238,16 @@ ${TONE_RULES}
       rawSignal: candidate.rawSignal,
       sourceType: candidate.sourceType,
       sourceUrl: candidate.sourceUrl || '',
-      title: String(parsed.title || '').trim(),
+      topicZone,
+      aiFitScore,
+      aiCombineAngle,
+      title,
       coverText,
       formulaCode: fCode,
       formulaName: FORMULAS[fCode].name,
       legType: ['traffic', 'trust'].includes(parsed.legType) ? parsed.legType : (candidate.leg || 'traffic'),
-      audienceTag: parsed.audienceTag || '老板降本获客',
-      seoKeywords: Array.isArray(parsed.seoKeywords) ? parsed.seoKeywords.slice(0, 4) : ['AI自动获客', 'AI降本增效'],
+      audienceTag: parsed.audienceTag || '大众深度内容受众',
+      seoKeywords: Array.isArray(parsed.seoKeywords) ? parsed.seoKeywords.slice(0, 4) : [TOPIC_ZONES[topicZone].name],
       coreAngle: parsed.coreAngle || '',
       scores,
       totalScore,
@@ -239,8 +286,8 @@ export async function runTopicScan({ runKind = 'manual_scan' } = {}) {
     fetchGitHubSignals(),
   ]);
 
-  // 从常青老板获客池中挑选尚未入库的 3 条做配比补充
-  const freshEvergreen = EVERGREEN_BOSS_POOL
+  // 从常青多领域题库中挑选尚未入库的 3 条做补充
+  const freshEvergreen = EVERGREEN_TOPIC_POOL
     .filter((item) => !existingKeys.has(normalizeKey(item.rawSignal)))
     .slice(0, 3);
 
@@ -261,7 +308,7 @@ export async function runTopicScan({ runKind = 'manual_scan' } = {}) {
     inserted.push(saved);
   }
 
-  const notes = `海外前哨 ${hnSignals.length + ghSignals.length} 条，常青老板痛点 ${freshEvergreen.length} 条，新入库 ${inserted.length} 条`;
+  const notes = `外部前哨 ${hnSignals.length + ghSignals.length} 条，多领域常青池 ${freshEvergreen.length} 条，新入库 ${inserted.length} 条`;
   const runLog = insertScanRun({
     runKind,
     fetchedCount: candidates.length,

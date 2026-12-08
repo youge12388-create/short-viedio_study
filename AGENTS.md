@@ -5,9 +5,10 @@
 - **核心研究底座**：[viral_video_master_guide.md](viral_video_master_guide.md) 与 `research/00`–`05`（认知神经科学、推荐/搜索双链路算法、叙事留存结构、混音视听规范、双轮反伪审计）。
 - **一期方案文档**：[docs/douyin_ai_growth_plan.md](docs/douyin_ai_growth_plan.md)。
 - **本地网页工作台（`studio/`）**：
+  - 核心定位：**选题与文案工作台**，聚焦两大核心模块——①「优质选题」（按 5 大选题区域划分、忠于原题不做强行扭曲、独立评估 AI 结合契合度并排序精选，绝不越权自动写稿）；②「视频文案」（中栏清晰拆分「选题区域」与「纯净文案正文区」，去除数字人/配音/分镜/时间轴标签，深度结合调研报告写出克制高质量视频文案）。
   - 运行时：**原生 Node.js ESM（`.mjs`，本机 v24+）+ 内置 `node:sqlite`**，零第三方 npm 依赖，前端纯原生 HTML5 / CSS3 / ESM JS，无外部 CDN。
   - 启动方式：双击 `studio/start-studio.bat` 或执行 `node studio/server.mjs`（默认监听 `http://127.0.0.1:3888`）。
-  - 每日批处理：`node studio/cli-daily.mjs --quota 1`，导出至 `studio/exports/YYYY-MM-DD/daily_pack.md`。
+  - 每日批处理：`node studio/cli-daily.mjs`（仅扫题与 AI 结合精选排序，导出至 `studio/exports/YYYY-MM-DD/daily_topics.md`）。
   - 数据与密钥边界：`studio/data/`（SQLite 库与本地 `config.json`）已被 `.gitignore` 忽略；API Key 禁止明文回显或写入受跟踪文件；保留 `eli5_viral_video.html` 与现有研究文档。
   - `douyin-open-cli` 边界：线上 `v1.0.12` 已撤回评论自动回复与全站搜索接口，仅保留自有作品只读同步适配器。
 

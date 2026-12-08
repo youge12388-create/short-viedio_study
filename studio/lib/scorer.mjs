@@ -1,9 +1,9 @@
 /**
- * 8 维 100 分选题过筛引擎、宽切口改造器与发后数据诊断器
+ * 8 维 100 分选题过筛引擎、去扭曲宽切口提炼器、AI 结合度评估器与发后数据诊断器
  * 严格对齐 viral_video_master_guide.md 第三章模块一与模块五
  */
 
-import { AI_NEWS_SIGNAL_RE } from './structures.mjs';
+import { AI_NEWS_SIGNAL_RE, TOPIC_ZONES, classifyTopicZone } from './structures.mjs';
 
 export const DIMENSION_WEIGHTS = {
   A: { label: '受众基数 A', weight: 20 },
@@ -12,7 +12,7 @@ export const DIMENSION_WEIGHTS = {
   M: { label: '风口势能 M', weight: 10 },
   diff: { label: '判断与差异化', weight: 15 },
   utility: { label: '收藏/实用价值', weight: 10 },
-  fit: { label: '账号契合与连载', weight: 10 },
+  fit: { label: '延展与连载潜力', weight: 10 },
   pack: { label: '包装可达性', weight: 5 },
 };
 
@@ -24,7 +24,7 @@ export const FORMULAS = {
   F5_FRAMEWORK: { code: 'F5_FRAMEWORK', name: '升维框架连载' },
   F6_CROSS: { code: 'F6_CROSS', name: '跨界场景嫁接' },
   F7_COMMENT: { code: 'F7_COMMENT', name: '高频痛点直取' },
-  F8_NEWS: { code: 'F8_NEWS', name: 'AI实事解读' },
+  F8_NEWS: { code: 'F8_NEWS', name: '行业实事解读' },
 };
 
 const HARD_JARGON_TERMS = [
@@ -53,29 +53,29 @@ export function evaluateVetoAndTier({ title, coverText, scores, coreAngle = '', 
   const diffScore = Number(scores?.diff?.score ?? 3);
   const fitScore = Number(scores?.fit?.score ?? 3);
 
-  // 红线 1：理解门槛 B <= 2（外行 2 秒看不懂标题）
+  // 红线 1：理解门槛 B <= 2（圈外观众 2 秒看不懂标题）
   const jargonHits = HARD_JARGON_TERMS.filter((term) =>
     title.toLowerCase().includes(term.toLowerCase())
   );
   if (bScore <= 2 || jargonHits.length > 0) {
     vetoFlags.push(
       jargonHits.length > 0
-        ? `理解门槛红线：标题残留圈内黑话（${jargonHits.join('、')}），外行老板2秒看不懂`
-        : '理解门槛红线（B≤2）：标题缺少普通人/老板代入感，首屏易划走'
+        ? `理解门槛红线：标题残留晦涩黑话（${jargonHits.join('、')}），圈外读者 2 秒难以抓住重点`
+        : '理解门槛红线（B≤2）：标题缺乏普通人的关联感，首屏易划走'
     );
   }
 
   // 红线 2：差异化 <= 1
   if (diffScore <= 1) {
-    vetoFlags.push('差异化红线（≤1分）：缺乏个人实测或反常识站队判断，高同质洗稿风险');
+    vetoFlags.push('差异化红线（≤1分）：缺乏个人实测或反常识判断，同质洗稿风险高');
   }
 
-  // 红线 3：账号契合 <= 1
+  // 红线 3：延展价值 <= 1
   if (fitScore <= 1) {
-    vetoFlags.push('账号契合红线（≤1分）：偏离中小企业AI降本获客主线，会稀释垂直商单与客户画像');
+    vetoFlags.push('延展价值红线（≤1分）：话题过于封闭琐碎，缺少公共共鸣或后续深挖空间');
   }
 
-  // 红线 4：贩卖焦虑或虚假暴富承诺
+  // 红线 4：贩卖焦虑或虚假承诺
   const combined = `${title} ${coverText} ${coreAngle} ${rawSignal}`;
   const hypeHits = HYPE_SCAM_TERMS.filter((t) => combined.includes(t));
   if (hypeHits.length > 0) {
@@ -95,81 +95,123 @@ export function evaluateVetoAndTier({ title, coverText, scores, coreAngle = '', 
   return { totalScore, vetoFlags, tierDecision };
 }
 
-export function matchDomainProfile(text) {
-  const input = String(text || '');
-  const profiles = [
-    {
-      match: /(douyin|抖音|cli|命令行|评论|自媒体|获客|拓客|线索|leads|crm|sales|销售|客服|wechat|私域)/i,
-      role: '小微企业老板',
-      pain: '招不到好销售、线索跟不过来',
-      result: '搭了个24小时自动筛客户的AI助理，省下1个客服工资',
-      cover: 'AI自动筛客户省1人',
-      seo: ['AI自动获客', '企业AI客服', '小公司AI降本'],
-      formula: 'F1_IDENTITY',
-      leg: 'traffic',
-      audience: '老板降本获客',
-      defect: '遇到复杂议价和定制需求仍需人工接管，不能完全无人值守',
-      baseScores: { A: 5, B: 5, I: 5, M: 4, diff: 4, utility: 5, fit: 5, pack: 5 },
-    },
-    {
-      match: /(excel|表格|报价|合同|pdf|ocr|发票|财务|报销|文档|rag|知识库|report)/i,
-      role: '10人小公司老板',
-      pain: '新人报价总出错、老员工天天加班对表格',
-      result: '把200份历史报价单喂给AI，10秒报准价还不漏项',
-      cover: '200份报价10秒算准',
-      seo: ['AI报价单', 'AI读合同', '老板AI办公'],
-      formula: 'F5_FRAMEWORK',
-      leg: 'trust',
-      audience: '老板降本获客',
-      defect: '模糊扫描件和手写批注识别率只有七成，上传前得先转清晰PDF',
-      baseScores: { A: 4, B: 5, I: 5, M: 3, diff: 4, utility: 5, fit: 5, pack: 4 },
-    },
-    {
-      match: /(browser|自动化|workflow|n8n|dify|coze|agent|bot|scraper|crawl|脚本|定时|邮件|email)/i,
-      role: '不想养大团队的创业老板',
-      pain: '每天盯竞品动态、整理日报白耗2小时',
-      result: '用免费AI工作流每天早上自动抓情报写好发我，零代码照抄',
-      cover: '免费AI替你跑腿2小时',
-      seo: ['AI自动化工作流', 'AI提效工具', '一人公司AI'],
-      formula: 'F1_IDENTITY',
-      leg: 'traffic',
-      audience: '老板+C端双通吃',
-      defect: '网页改版后抓取规则会失效，每两周得花5分钟检查一次节点',
-      baseScores: { A: 5, B: 4, I: 4, M: 4, diff: 4, utility: 5, fit: 5, pack: 5 },
-    },
-    {
-      match: /(video|视频|数字人|剪辑|口播|tts|voice|配音|ppt|文案|营销|小红书|矩阵)/i,
-      role: '没时间拍视频的实体老板',
-      pain: '自己出镜忘词卡壳、找代运营每月费用高',
-      result: '用AI写稿加数字人小窗实操录屏，1条成本不到5块钱',
-      cover: '1条获客视频不到5块',
-      seo: ['AI数字人获客', 'AI写短视频脚本', '老板拍抖音'],
-      formula: 'F4_COUNTER',
-      leg: 'traffic',
-      audience: '老板+C端双通吃',
-      defect: '数字人纯站桩口播观众容易划走，需要每5秒切真实电脑画面或账本卡',
-      baseScores: { A: 5, B: 5, I: 5, M: 4, diff: 5, utility: 4, fit: 5, pack: 5 },
-    },
-  ];
+/**
+ * 客观评估选题与 AI 自然结合的契合度（不适合硬套 AI 的选题诚实给低分）
+ */
+export function evaluateAiFit({ rawSignal = '', title = '', topicZone = '' } = {}) {
+  const combined = `${String(rawSignal || '')} ${String(title || '')}`.trim();
+  const zone = topicZone || classifyTopicZone({ rawSignal, title });
 
-  return (
-    profiles.find((p) => p.match.test(input)) || {
-      role: '普通打工人和中小老板',
-      pain: '试了一堆AI还是只会拿来聊天',
-      result: '换成这套实战工作流后，每天准时下班还省出半个人工',
-      cover: 'AI不只是聊天框',
-      seo: ['AI应用落地', 'AI工作流', '普通人用AI'],
-      formula: 'F4_COUNTER',
-      leg: 'traffic',
-      audience: '老板+C端双通吃',
-      defect: '免费额度高峰期偶尔排队，真正跑业务还是得配合本地规则兜底',
-      baseScores: { A: 4, B: 4, I: 4, M: 3, diff: 4, utility: 4, fit: 4, pack: 4 },
+  const coreAiRe = /(AI|大模型|智能体|Agent|GPT|Claude|DeepSeek|Gemini|命令行|自动化|开源|算力|提示词|模型|算法)/i;
+  const infoHeavyRe = /(对比|资料|报告|数据|效率|写作|调研|检索|流程|筛选|复盘|翻译|方案|账单|决策|表格|文档|工具|软件|信息|内容|创作者|选题|框架)/i;
+  const offlinePureRe = /(饮食|睡眠|装修|运动|线下|恋爱|家庭关系|邻里|情绪|租房|通勤|旅游|宠物|美食)/i;
+
+  if (coreAiRe.test(combined)) {
+    let score = 88;
+    if (/(实测|对比|下线|开源|版本|工作流|检索|文档)/.test(combined)) score += 5;
+    if (zone === 'tech_trend' || zone === 'tool_eval') score += 2;
+    score = Math.min(96, score);
+    return {
+      aiFitScore: score,
+      aiFitLevel: 'high',
+      aiCombineAngle: '原生科技/AI命题：可从真实使用边界切入，拆解宣传能力与普通人实际可用部分之间的落差，并给出可验证的实操方法。',
+    };
+  }
+
+  if (infoHeavyRe.test(combined) && !offlinePureRe.test(combined)) {
+    let score = 78;
+    if (/(检索|资料|文档|对比|效率|复盘|筛选|信息)/.test(combined)) score += 5;
+    if (zone === 'work_growth' || zone === 'tool_eval') score += 2;
+    score = Math.min(85, score);
+    return {
+      aiFitScore: score,
+      aiFitLevel: 'high',
+      aiCombineAngle: '可自然结合 AI 做对照视角：保留原问题的核心思考框架，用 AI 辅助完成信息整理、方案对比或盲测，讲清机器与人各自盲区。',
+    };
+  }
+
+  const baseLow = offlinePureRe.test(combined) ? 40 : 54;
+  return {
+    aiFitScore: baseLow,
+    aiFitLevel: 'low',
+    aiCombineAngle: '建议保持原题独立视角深挖现象与商业/生活本质，无需强行嫁接 AI。',
+  };
+}
+
+function cleanRawSignalText(rawSignal) {
+  return String(rawSignal || '')
+    .replace(/^\[(GitHub开源起风|HN海外前哨)[^\]]*\]\s*/i, '')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\b(MCP|RAG|LLM|Agentic)\b/gi, '智能工具')
+    .replace(/[【】\[\]]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function extractSubjectName(cleanSignal) {
+  const colonIdx = cleanSignal.indexOf(':');
+  if (colonIdx > 1 && colonIdx < 28) {
+    return cleanSignal.slice(0, colonIdx).trim();
+  }
+  const firstClause = cleanSignal.split(/[，,。！？；;：:]/)[0].trim();
+  return firstClause.slice(0, 22);
+}
+
+function inferAudienceTag(zone, cleanSignal) {
+  if (zone === 'tech_trend') return '关注技术变化的大众用户';
+  if (zone === 'tool_eval') return '日常效率工具使用者';
+  if (zone === 'work_growth') return '职场与信息工作者';
+  if (zone === 'life_society') return '泛大众日常消费人群';
+  if (/(创作者|博主|内容|账号)/.test(cleanSignal)) return '内容创作者与个体观察者';
+  return '商业观察与经营人群';
+}
+
+function extractKeywords(cleanSignal, zoneName) {
+  const words = [];
+  const candidatePatterns = [
+    /(抖音[^\s，,。：:]{1,8})/,
+    /(算法推荐|信息筛选|开源工具|商业模式|复购率|参数陷阱|长文档|效率工具|平台规则|消费决策|职场效率|工作流)/g,
+  ];
+  for (const pat of candidatePatterns) {
+    const matches = cleanSignal.match(pat);
+    if (matches) {
+      for (const m of matches) {
+        if (!words.includes(m) && m.length >= 2) words.push(m);
+      }
     }
-  );
+  }
+  const cnChunks = cleanSignal
+    .replace(/[a-zA-Z0-9_.\-:：/]+/g, ' ')
+    .split(/[\s，,。！？、；;（）()]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2 && s.length <= 8);
+  for (const c of cnChunks) {
+    if (!words.includes(c)) words.push(c);
+    if (words.length >= 3) break;
+  }
+  if (words.length === 0) words.push(zoneName, '深度拆解');
+  return words.slice(0, 3);
+}
+
+function buildCoverPhrase(cleanSignal, topicZone) {
+  const firstPart = cleanSignal
+    .split(/[，,。！？；;（(]/)[0]
+    .replace(/^(为什么|很多人|不少人|市面上|观察|实测)/, '')
+    .trim();
+  if (firstPart.length >= 4 && firstPart.length <= 12) return firstPart;
+  if (firstPart.length > 12) return firstPart.slice(0, 12);
+  const fallbackMap = {
+    tech_trend: '技术变化真影响',
+    biz_insight: '看清背后的真账本',
+    work_growth: '少走弯路的做法',
+    tool_eval: '实测到底值不值得',
+    life_society: '日常里的真实落差',
+  };
+  return fallbackMap[topicZone] || '值得深挖的真问题';
 }
 
 /**
- * 本地规则引擎：将任意原始技术信号/痛点通过“宽切口三步改造 + 动态 8 维打分”转为入库选题
+ * 本地规则引擎：100% 忠于原始命题进行宽切口提炼、区域归类、AI 契合评估与 8 维打分
  */
 export function transformSignalByRule({
   rawSignal,
@@ -180,39 +222,46 @@ export function transformSignalByRule({
   trendBoost = 0,
   preserveOriginalTitle = false,
 }) {
-  const cleanSignal = String(rawSignal || '').trim();
-  const lower = cleanSignal.toLowerCase();
+  const originalSignal = String(rawSignal || '').trim();
+  const cleanSignal = cleanRawSignalText(originalSignal);
+  const lower = originalSignal.toLowerCase();
+  const topicZone = classifyTopicZone({ rawSignal: originalSignal, title: cleanSignal });
+  const zoneName = TOPIC_ZONES[topicZone]?.name || '综合观察';
 
-  // 如果明确要求保留原样（如反面教材演示）
+  // 若明确保留原样（如反面黑话拦截示范）
   if (preserveOriginalTitle) {
     const scores = {
-      A: { score: 2, reason: '仅面向技术开发者与架构师，泛老板群体不感知' },
-      B: { score: 1, reason: '标题含多个未翻译技术术语，外行2秒直接划走' },
-      I: { score: 2, reason: '未说明能省多少钱或多接多少单，痛感弱' },
-      M: { score: 3, reason: '概念有圈内讨论但大众搜索意图低' },
-      diff: { score: 2, reason: '偏技术说明书口吻，缺乏实战对比判断' },
-      utility: { score: 3, reason: '有理论参考但无法今晚照抄落地' },
-      fit: { score: 3, reason: '虽属AI领域但入口过窄，不利于老板获客' },
-      pack: { score: 2, reason: '难压缩为≤12字开屏大字' },
+      A: { score: 2, reason: '仅面向少数工程技术人群，大众读者无感知' },
+      B: { score: 1, reason: '标题堆积未翻译专业术语，圈外人 2 秒直接划走' },
+      I: { score: 2, reason: '未说明与普通人决策或日常问题的具体关联' },
+      M: { score: 3, reason: '概念有局部讨论但大众检索意图偏低' },
+      diff: { score: 2, reason: '偏技术说明书口吻，缺乏独立判断视角' },
+      utility: { score: 3, reason: '缺少可直接参照的判断框架' },
+      fit: { score: 3, reason: '有专业方向但切口过窄，不利于公共讨论' },
+      pack: { score: 2, reason: '难以提炼成 12 字以内的直观封面短句' },
     };
+    const aiFit = evaluateAiFit({ rawSignal: originalSignal, title: originalSignal, topicZone });
     const { totalScore, vetoFlags, tierDecision } = evaluateVetoAndTier({
-      title: cleanSignal,
-      coverText: 'MCP多Agent架构',
+      title: originalSignal,
+      coverText: '专业黑话堆砌示例',
       scores,
-      rawSignal: cleanSignal,
+      rawSignal: originalSignal,
     });
     return {
-      rawSignal: cleanSignal,
+      rawSignal: originalSignal,
       sourceType,
       sourceUrl,
-      title: cleanSignal,
-      coverText: 'MCP多Agent架构',
+      topicZone,
+      aiFitScore: aiFit.aiFitScore,
+      aiCombineAngle: aiFit.aiCombineAngle,
+      title: originalSignal,
+      coverText: '专业黑话堆砌示例',
       formulaCode: 'F5_FRAMEWORK',
       formulaName: FORMULAS.F5_FRAMEWORK.name,
       legType: 'trust',
-      audienceTag: '老板降本获客',
-      seoKeywords: ['AI Agent', '企业AI落地'],
-      coreAngle: '（反面教材示例）若不进行宽切口改造直接发专业黑话标题，将被系统一票否决拦截。',
+      audienceTag: '技术专业人群',
+      seoKeywords: ['架构拆解', '技术对比'],
+      coreAngle: '（拦截反例示范）未做宽切口翻译的黑话标题，系统自动识别理解门槛红线并拦截。',
       scores,
       totalScore,
       vetoFlags,
@@ -220,102 +269,129 @@ export function transformSignalByRule({
     };
   }
 
-  const matched = matchDomainProfile(cleanSignal);
   const isNewsSignal =
-    !cleanSignal.startsWith('[GitHub开源起风') &&
-    !/Show HN/i.test(cleanSignal) &&
-    AI_NEWS_SIGNAL_RE.test(cleanSignal);
+    !originalSignal.startsWith('[GitHub开源起风') &&
+    !/Show HN/i.test(originalSignal) &&
+    AI_NEWS_SIGNAL_RE.test(originalSignal);
+
+  let autoFormula = 'F1_IDENTITY';
+  if (isNewsSignal) autoFormula = 'F8_NEWS';
+  else if (/(对比|横评|\d+款|\d+个|排行|榜单)/.test(cleanSignal)) autoFormula = 'F2_DRAWER';
+  else if (/(反常识|陷阱|误区|为什么.*反而|其实|泡沫|假象|算不过)/.test(cleanSignal)) autoFormula = 'F4_COUNTER';
+  else if (originalSignal.startsWith('[GitHub') || originalSignal.startsWith('[HN')) autoFormula = 'F3_TREND';
+  else if (/(框架|机制|规律|连载|拆解|底层)/.test(cleanSignal)) autoFormula = 'F5_FRAMEWORK';
 
   const formulaCode =
-    preferredFormula && FORMULAS[preferredFormula]
-      ? preferredFormula
-      : isNewsSignal
-        ? 'F8_NEWS'
-        : matched.formula;
-  const legType = ['traffic', 'trust'].includes(preferredLeg) ? preferredLeg : matched.leg;
+    preferredFormula && FORMULAS[preferredFormula] ? preferredFormula : autoFormula;
+  const legType = ['traffic', 'trust'].includes(preferredLeg)
+    ? preferredLeg
+    : formulaCode === 'F5_FRAMEWORK'
+      ? 'trust'
+      : 'traffic';
 
-  // 提取简短中文业务主题词（剥离 [GitHub开源起风] / [HN海外前哨] 前缀与生硬英文代码名，确保宽切口零门槛）
-  const strippedSignal = cleanSignal
-    .replace(/^\[(GitHub开源起风|HN海外前哨)[^\]]*\]\s*/i, '')
-    .replace(/https?:\/\/\S+/g, '')
-    .replace(/\b(MCP|RAG|API|CLI|LLM|Agentic)\b/gi, 'AI工具')
-    .replace(/[【】\[\]()（）]/g, '')
-    .trim();
+  const chineseChars = (cleanSignal.match(/[\u4e00-\u9fa5]/g) || []).length;
+  const subject = extractSubjectName(cleanSignal);
 
-  const chineseChars = (strippedSignal.match(/[\u4e00-\u9fa5]/g) || []).length;
-  const topicSnippet = chineseChars >= 6
-    ? strippedSignal.slice(0, 18).replace(/[，,、：:]$/, '')
-    : `海外开发者在用的一个${matched.seo[0]}工具`;
-  const eventShort = chineseChars >= 6
-    ? strippedSignal.slice(0, 22).replace(/[，,、：:。]$/, '')
-    : '海外AI圈的一条新消息，和小公司有什么关系';
-
-  const painFirst = matched.pain.split('、')[0];
-  const hasOverseasHot = sourceType === 'overseas_radar' || trendBoost > 0;
   let title = '';
-  if (/douyin-open-cli/i.test(cleanSignal)) {
-    title = '抖音官方AI命令行上线4天，大部分功能已经下线';
-  } else if (formulaCode === 'F8_NEWS' || (isNewsSignal && !preferredFormula)) {
-    title = chineseChars >= 6 ? `${eventShort}：对小公司意味着什么` : eventShort;
-  } else if (formulaCode === 'F2_DRAWER') {
-    title = `4 个免费的${matched.seo[0]}工具，我在 10 人公司里各用了一周`;
-  } else if (formulaCode === 'F3_TREND') {
-    title = `${topicSnippet}，我拿公司的真实业务跑了一周`;
-  } else if (formulaCode === 'F4_COUNTER') {
-    title = `${matched.seo[0]}用了一个月，有 3 个地方和宣传的不一样`;
-  } else if (formulaCode === 'F5_FRAMEWORK') {
-    title = `老板的AI降本账本：把“${painFirst}”交给AI，${matched.result}`;
-  } else if (formulaCode === 'F6_CROSS') {
-    title = `${matched.role}用${matched.seo[0]}处理“${painFirst}”的一个做法`;
+  if (/douyin-open-cli/i.test(originalSignal)) {
+    title = '抖音官方命令行上线几天后撤回 38 项接口：平台信号怎么读';
+  } else if (chineseChars >= 10) {
+    // 充分保留中文原题主体与真实冲突，不强行改写歪曲
+    const coreSentence = cleanSignal.replace(/[。！!]+$/, '');
+    if (coreSentence.length <= 28) {
+      title = coreSentence;
+    } else if (formulaCode === 'F8_NEWS') {
+      title = `${coreSentence.slice(0, 22)}：背后变化怎么看`;
+    } else if (formulaCode === 'F2_DRAWER') {
+      title = `${coreSentence.slice(0, 24)}：实测对比拆解`;
+    } else if (formulaCode === 'F4_COUNTER') {
+      title = `${coreSentence.slice(0, 23)}：真实边界在哪`;
+    } else {
+      title = coreSentence.slice(0, 28);
+    }
+  } else if (originalSignal.startsWith('[GitHub开源起风')) {
+    title = `海外近期关注度很高的开源项目 ${subject}：实际解决了什么问题`;
+  } else if (originalSignal.startsWith('[HN海外前哨')) {
+    title = `海外社区热议的「${subject}」：普通人能看懂的真实变化`;
   } else {
-    title = `${matched.role}遇到${painFirst}，我${matched.result}`;
+    title = `${subject}：拆解这背后的真实利害与适用边界`;
   }
 
-  // 动态打分（随信号特征微调，不写死）
+  const coverText = /douyin-open-cli/i.test(originalSignal)
+    ? '官方接口连夜缩水'
+    : buildCoverPhrase(cleanSignal, topicZone);
+
+  const seoKeywords = extractKeywords(cleanSignal, zoneName);
+  const audienceTag = inferAudienceTag(topicZone, cleanSignal);
+  const aiFit = evaluateAiFit({ rawSignal: originalSignal, title, topicZone });
+
   const hasNumbers = /\d/.test(cleanSignal) || /\d/.test(title);
+  const hasOverseasHot = sourceType === 'overseas_radar' || trendBoost > 0;
+  const hasRichContext = cleanSignal.length >= 18;
+
   const scores = {
-    A: { score: matched.baseScores.A, reason: '同时覆盖中小企业老板与C端效率人群，基数够大' },
-    B: { score: matched.baseScores.B, reason: '已剥离技术黑话，用身份+结果表达，外行2秒能懂' },
-    I: { score: matched.baseScores.I, reason: `直击“${matched.pain}”刚性算账痛点` },
+    A: {
+      score: topicZone === 'life_society' || topicZone === 'work_growth' || topicZone === 'tech_trend' ? 5 : 4,
+      reason: `属于「${zoneName}」高频关注区域，潜在大众受众基数广`,
+    },
+    B: {
+      score: chineseChars >= 8 ? 5 : 4,
+      reason: '保持原题真实语境且无生硬黑话，圈外人 2 秒能抓到核心问题',
+    },
+    I: {
+      score: /(反而|陷阱|变化|亏损|缩水|成本|差异|淘汰|痛点|难|卡|错)/.test(cleanSignal) ? 5 : 4,
+      reason: '围绕具体利害或反常识落差展开，具备明确切身关联',
+    },
     M: {
       score: Math.min(5, Math.max(3, (hasOverseasHot ? 4 : 3) + (trendBoost >= 2 ? 1 : 0))),
-      reason: hasOverseasHot ? '踩中海外前哨或近期热议起风期（M加成）' : '属于高频刚需常青痛点（基准3分）',
+      reason: hasOverseasHot ? '踩中近期热点或海外高讨论周期（势能加成）' : '属于耐讨论的常青议题（基准 3 分）',
     },
     diff: {
-      score: formulaCode === 'F4_COUNTER' || hasNumbers ? 5 : matched.baseScores.diff,
-      reason: '带具体场景对比与主动曝毛病双面判断，避开同质洗稿',
+      score: formulaCode === 'F4_COUNTER' || hasNumbers || hasRichContext ? 4 : 3,
+      reason: '保留独立观察角度与边界对比，避免同质洗稿',
     },
-    utility: { score: matched.baseScores.utility, reason: '含具体流程与免费替代动作，收藏后今晚可用' },
-    fit: { score: matched.baseScores.fit, reason: `精准服务“${matched.audience}”账号定位` },
-    pack: { score: matched.baseScores.pack, reason: `开屏大字“${matched.cover}”控制在12字内` },
+    utility: {
+      score: /(对比|方法|规则|判断|核验|选择|步骤|清单|账)/.test(cleanSignal) ? 5 : 4,
+      reason: '有明确思考框架或可对照落地的参考结论',
+    },
+    fit: {
+      score: 4,
+      reason: `自然归属「${zoneName}」选题区域，可延展同系列深挖`,
+    },
+    pack: {
+      score: coverText.length <= 12 ? 5 : 4,
+      reason: `封面短句“${coverText}”控制在 12 字内，直观好认`,
+    },
   };
 
-  // 若输入包含太长难以消化的晦涩词且没转换干净，降 B 分
   if (lower.includes('kubernetes') || lower.includes('embedding')) {
     scores.B.score = 2;
-    scores.B.reason = '原始概念偏底层工程，需要进一步改为具体业务结果';
+    scores.B.reason = '原始概念偏底层工程，需要转译为大众能感知的具体问题';
   }
 
-  const coreAngle = `切入痛点：${matched.pain}；核心反常识判断：不花冤枉钱买重系统，直接用轻量化AI闭环；实测必曝缺点：${matched.defect}`;
+  const coreAngle = `核心切口：围绕「${subject}」的真实落差与利害展开；思考边界：交代适用前提与容易被高估的局限`;
   const { totalScore, vetoFlags, tierDecision } = evaluateVetoAndTier({
     title,
-    coverText: matched.cover,
+    coverText,
     scores,
     coreAngle,
-    rawSignal: cleanSignal,
+    rawSignal: originalSignal,
   });
 
   return {
-    rawSignal: cleanSignal,
+    rawSignal: originalSignal,
     sourceType,
     sourceUrl,
+    topicZone,
+    aiFitScore: aiFit.aiFitScore,
+    aiCombineAngle: aiFit.aiCombineAngle,
     title,
-    coverText: matched.cover,
+    coverText,
     formulaCode,
     formulaName: FORMULAS[formulaCode]?.name || '身份对号入座',
     legType,
-    audienceTag: matched.audience,
-    seoKeywords: matched.seo,
+    audienceTag,
+    seoKeywords,
     coreAngle,
     scores,
     totalScore,
@@ -335,23 +411,23 @@ export function diagnosePerformance({ views, followers, legType = 'traffic', not
   const findings = [];
 
   if (v < 500) {
-    findings.push('【曝光卡在500以下 · 内容理解/开头层】检查标题前15字、开屏大字与前10秒口播是否缺失搜索关键词，或前3秒存在寒暄/术语导致首屏划走率过高。');
+    findings.push('【曝光卡在500以下 · 选题与开头层】检查标题前 15 字、封面短句与开头第一句是否交代清楚了“这跟我有什么关系”，或前两秒过于平淡导致划走。');
   } else if (v >= 500 && v < 5000) {
-    findings.push('【破冷启但未破万 · 中段结构层】前3秒过了初筛，但中段40%-60%可能缺少反常识吐槽/再钩子，或数字人画面站桩过久引发疲劳退出。');
+    findings.push('【破冷启但未破万 · 中段结构层】开头留住了第一波观众，但中段 40%–60% 可能缺少转折、真实反差或具体例证，导致中段滑落。');
   } else {
-    findings.push(`【大流量表现正常】播放量达 ${v} 次，推荐流拉新有效。`);
+    findings.push(`【推荐流表现正常】播放量达 ${v} 次，说明选题切口对泛大众有足够吸引力。`);
   }
 
   if (v >= 1000 && convRate < baseline * 0.6) {
     findings.push(
-      `【转粉率偏低警告】当前播放转粉率约 ${convRate.toFixed(2)}%（参考基线 ${baseline}%）。说明路人看完即走：请立刻检查主页置顶是否有带编号深度连载承接，并在下期结尾补“下期预告钩子”。`
+      `【转粉率偏低】当前播放转粉率约 ${convRate.toFixed(2)}%（参考基线 ${baseline}%）。路人看完即走，建议用同选题区域的系列专栏承接，并在结尾留自然延续钩子。`
     );
   } else if (v >= 500) {
-    findings.push(`【转粉效率健康】当前转粉率约 ${convRate.toFixed(2)}%（新增 ${f} 粉），可沿用本条人设与双面论证结构，优先从本条评论区提取高频提问做下期续集。`);
+    findings.push(`【转粉效率正常】当前转粉率约 ${convRate.toFixed(2)}%（新增 ${f} 粉），可从评论区高频共性提问中提炼下一篇衍生选题。`);
   }
 
   if (notes && notes.includes('太吵')) {
-    findings.push('【视听掩蔽警报】收到音画负反馈：下期立刻将口播期BGM压低至比人声低22dB或切纯干声，并把1-4kHz挖槽 -3dB。');
+    findings.push('【视听干扰提醒】收到声音反馈：下期建议采用纯干声或把背景音压到比人声低 22dB 以上。');
   }
 
   return {

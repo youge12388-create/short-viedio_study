@@ -20,13 +20,13 @@ import {
 } from './lib/db.mjs';
 import { detectDouyinCli, syncOwnVideoTitles } from './lib/douyin_cli.mjs';
 import { sendFeishuCard } from './lib/feishu.mjs';
-import { lintScript, purifySegments, stripTtsTags } from './lib/linter.mjs';
+import { lintScript, purifyCopyText } from './lib/linter.mjs';
 import { callOpenAiCompatible, isLiveLlmReady } from './lib/llm_client.mjs';
 import { runTopicScan, transformManualIdea } from './lib/scanner.mjs';
 import { diagnosePerformance } from './lib/scorer.mjs';
 import { generateScriptForTopic, runDailyPipeline, scriptToMarkdown } from './lib/script_engine.mjs';
 import { ensureSeedData } from './lib/seed.mjs';
-import { CONTENT_TYPES, STRUCTURES } from './lib/structures.mjs';
+import { CONTENT_TYPES, STRUCTURES, TOPIC_ZONES } from './lib/structures.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -90,15 +90,17 @@ async function handleApi(req, res, url) {
   const pathname = url.pathname;
   const method = req.method || 'GET';
 
-  // Dashboard
+  // Dashboard / Overview
   if (method === 'GET' && pathname === '/api/dashboard') {
     const settings = getPublicSettings();
     const rawSettings = getRawSettings();
     const stats = getDashboardStats();
-    const scripts = listScripts(5);
-    const topTopics = listTopics()
-      .filter((t) => t.vetoFlags.length === 0)
-      .slice(0, 6);
+    const scripts = listScripts(10);
+    const aiRecommendedTopics = listTopics({
+      status: 'pending',
+      aiFit: 'high',
+      sort: 'ai_recommend',
+    }).slice(0, 8);
     const runs = listScanRuns(8);
     const douyinCli = detectDouyinCli();
     return sendJson(res, 200, {
@@ -106,15 +108,14 @@ async function handleApi(req, res, url) {
       stats,
       settings,
       llmReady: isLiveLlmReady(rawSettings),
-      latestScript: scripts[0] || null,
+      aiRecommendedTopics,
       recentScripts: scripts,
-      topTopics,
       recentRuns: runs,
       douyinCli,
     });
   }
 
-  // Structures catalog
+  // Catalog: Topic Zones, Structures & Content Types
   if (method === 'GET' && pathname === '/api/structures') {
     const structures = Object.values(STRUCTURES).map(({ code, name, basis, fitTypes }) => ({
       code,
@@ -122,16 +123,17 @@ async function handleApi(req, res, url) {
       basis,
       fitTypes,
     }));
-    return sendJson(res, 200, { ok: true, structures, contentTypes: CONTENT_TYPES });
+    return sendJson(res, 200, {
+      ok: true,
+      structures,
+      contentTypes: CONTENT_TYPES,
+      topicZones: TOPIC_ZONES,
+    });
   }
 
-  // Daily pipeline
+  // Daily scan pipeline (scans & ranks topics only, does not auto-write copy)
   if (method === 'POST' && pathname === '/api/pipeline/run') {
-    const body = await readJsonBody(req);
-    const result = await runDailyPipeline({
-      quota: body.quota,
-      runKind: 'manual_pipeline',
-    });
+    const result = await runDailyPipeline({ runKind: 'manual_pipeline' });
     return sendJson(res, 200, { ok: true, ...result });
   }
 
@@ -148,16 +150,19 @@ async function handleApi(req, res, url) {
       leg: url.searchParams.get('leg') || 'all',
       tier: url.searchParams.get('tier') || 'all',
       contentType: url.searchParams.get('contentType') || 'all',
+      zone: url.searchParams.get('zone') || 'all',
+      aiFit: url.searchParams.get('aiFit') || 'all',
+      sort: url.searchParams.get('sort') || 'score',
       q: url.searchParams.get('q') || '',
     });
     return sendJson(res, 200, { ok: true, topics });
   }
 
-  // Manual idea transformation
+  // Manual idea transformation (faithful to original intent)
   if (method === 'POST' && pathname === '/api/topics/manual') {
     const body = await readJsonBody(req);
     if (!body.rawIdea || !String(body.rawIdea).trim()) {
-      return sendJson(res, 400, { ok: false, error: '请输入要改造的痛点、想法或同行标题' });
+      return sendJson(res, 400, { ok: false, error: '请输入要评估的选题灵感、新闻线索或观察想法' });
     }
     const topic = await transformManualIdea({
       rawIdea: body.rawIdea,
@@ -196,33 +201,33 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true });
   }
 
-  // Scripts list
+  // Copywriting list (1 per topic)
   if (method === 'GET' && pathname === '/api/scripts') {
     const scripts = listScripts(60);
     return sendJson(res, 200, { ok: true, scripts });
   }
 
-  // Generate script
+  // Generate clean video copy for selected topic
   if (method === 'POST' && pathname === '/api/scripts/generate') {
     const body = await readJsonBody(req);
     const topicId = Number(body.topicId);
     if (!topicId) return sendJson(res, 400, { ok: false, error: '缺少 topicId' });
     const script = await generateScriptForTopic({
       topicId,
-      presenterMode: body.presenterMode,
       durationTier: body.durationTier,
       structureCode: body.structureCode || '',
+      angleMode: body.angleMode || 'auto',
     });
     return sendJson(res, 200, { ok: true, script });
   }
 
-  // Script single / edit / purify / export
+  // Copy single / edit / purify / export
   const scriptMatch = pathname.match(/^\/api\/scripts\/(\d+)(?:\/(purify|export))?$/);
   if (scriptMatch) {
     const id = Number(scriptMatch[1]);
     const action = scriptMatch[2];
     const existing = getScriptById(id);
-    if (!existing) return sendJson(res, 404, { ok: false, error: '脚本不存在' });
+    if (!existing) return sendJson(res, 404, { ok: false, error: '文案不存在' });
 
     if (method === 'GET' && !action) {
       return sendJson(res, 200, { ok: true, script: existing });
@@ -233,49 +238,52 @@ async function handleApi(req, res, url) {
       const md = scriptToMarkdown(existing, topic);
       res.writeHead(200, {
         'Content-Type': 'text/markdown; charset=utf-8',
-        'Content-Disposition': `attachment; filename="script-${id}.md"`,
+        'Content-Disposition': `attachment; filename="copy-${id}.md"`,
       });
       return res.end(md);
     }
 
     if (method === 'PUT' && !action) {
       const body = await readJsonBody(req);
-      const nextSegments = Array.isArray(body.segments) ? body.segments : existing.segments;
-      const avatarTtsText = nextSegments.map((s) => s.spokenText || '').join('\n\n');
-      const cleanSpokenText = nextSegments.map((s) => stripTtsTags(s.spokenText || '')).join('\n\n');
+      const nextFullText = typeof body.fullText === 'string' ? body.fullText : existing.fullText;
+      const nextTitleOptions = Array.isArray(body.titleOptions)
+        ? body.titleOptions
+        : typeof body.title === 'string' && body.title.trim()
+          ? [body.title.trim(), ...(existing.titleOptions || []).slice(1)]
+          : existing.titleOptions;
+      const nextCoverText = typeof body.coverText === 'string' && body.coverText.trim()
+        ? body.coverText.trim().slice(0, 12)
+        : existing.coverText;
+
       const lintReport = lintScript(
         {
           ...existing,
-          segments: nextSegments,
-          cleanSpokenText,
+          titleOptions: nextTitleOptions,
+          coverText: nextCoverText,
+          fullText: nextFullText,
         },
         { contentType: existing.contentType }
       );
       const updated = updateScriptContent(id, {
-        segments: nextSegments,
-        avatarTtsText,
-        cleanSpokenText,
+        titleOptions: nextTitleOptions,
+        coverText: nextCoverText,
+        fullText: nextFullText,
         lintReport,
       });
       return sendJson(res, 200, { ok: true, script: updated });
     }
 
     if (method === 'POST' && action === 'purify') {
-      const purified = purifySegments(existing.segments, { contentType: existing.contentType });
-      const avatarTtsText = purified.map((s) => s.spokenText || '').join('\n\n');
-      const cleanSpokenText = purified.map((s) => stripTtsTags(s.spokenText || '')).join('\n\n');
+      const purifiedText = purifyCopyText(existing.fullText, { contentType: existing.contentType });
       const lintReport = lintScript(
         {
           ...existing,
-          segments: purified,
-          cleanSpokenText,
+          fullText: purifiedText,
         },
         { contentType: existing.contentType }
       );
       const updated = updateScriptContent(id, {
-        segments: purified,
-        avatarTtsText,
-        cleanSpokenText,
+        fullText: purifiedText,
         lintReport,
       });
       return sendJson(res, 200, { ok: true, script: updated });
@@ -326,8 +334,8 @@ async function handleApi(req, res, url) {
     const webhookUrl = body.feishuWebhookUrl ?? current.feishuWebhookUrl;
     const result = await sendFeishuCard({
       webhookUrl,
-      title: '抖音AI爆款获客工作台 · 联通测试',
-      markdownContent: '飞书推送通道已就绪。每日定时扫选题并精选生成脚本后，将自动推至本群。',
+      title: '选题与文案工作台 · 联通测试',
+      markdownContent: '飞书推送通道已就绪。每日扫描并排序完优质选题后，将推送精选榜单到本群。',
     });
     return sendJson(res, result.ok ? 200 : 400, result);
   }
@@ -356,7 +364,7 @@ function startLocalScheduler() {
       if (latest && latest.startsWith(todayPrefix)) return;
 
       schedulerRunning = true;
-      await runDailyPipeline({ quota: settings.dailyScriptQuota, runKind: 'scheduled_daily' });
+      await runDailyPipeline({ runKind: 'scheduled_daily' });
     } catch {
       // 静默容错，不影响主服务
     } finally {
@@ -383,7 +391,7 @@ async function bootstrap() {
   });
 
   server.listen(PORT, '127.0.0.1', () => {
-    console.log(`Douyin AI Growth Studio listening at http://127.0.0.1:${PORT}`);
+    console.log(`Topic & Copy Studio listening at http://127.0.0.1:${PORT}`);
     startLocalScheduler();
   });
 }

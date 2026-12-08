@@ -1,11 +1,11 @@
 const DIM_LABELS = {
   A: '受众(20%)',
   B: '低门槛(15%)',
-  I: '痛点(15%)',
-  M: '风口(10%)',
+  I: '关联(15%)',
+  M: '势能(10%)',
   diff: '差异(15%)',
   utility: '实用(10%)',
-  fit: '契合(10%)',
+  fit: '延展(10%)',
   pack: '包装(5%)',
 };
 
@@ -17,9 +17,10 @@ const LLM_PRESETS = {
 };
 
 const state = {
-  activeTab: 'dashboard',
+  activeTab: 'topics',
   dashboard: null,
   topics: [],
+  zoneFilter: 'all',
   tierFilter: 'all',
   expandedTopicIds: new Set(),
   scripts: [],
@@ -27,6 +28,7 @@ const state = {
   isEditingScript: false,
   structures: [],
   contentTypes: {},
+  topicZones: {},
   settings: null,
   douyinCli: null,
 };
@@ -37,13 +39,6 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
-}
-
-function formatTtsForReading(text) {
-  const escaped = escapeHtml(text);
-  return escaped.replace(/\[(停顿[^\]]+|重音[:：]?\s*[^\]]+|语速[^\]]+)\]/g, (_, inner) => {
-    return `<span class="tts-chip">${inner}</span>`;
-  });
 }
 
 function showToast(msg, type = 'info') {
@@ -91,108 +86,51 @@ function switchTab(tabName) {
     p.classList.toggle('active', p.id === `panel-${tabName}`);
   });
 
-  if (tabName === 'topics') loadTopics();
+  if (tabName === 'topics') {
+    loadTopicsOverview();
+    loadTopics();
+  }
   if (tabName === 'scripts') loadScripts();
   if (tabName === 'settings') loadSettings();
 }
 
-/* ==================== 视图 1：今日 ==================== */
-async function loadDashboard() {
+/* ==================== 视图 1：优质选题 ==================== */
+async function loadTopicsOverview() {
   const data = await apiFetch('/api/dashboard');
   state.dashboard = data;
   state.settings = data.settings;
   state.douyinCli = data.douyinCli;
-  if (!state.selectedScriptId && data.latestScript) {
-    state.selectedScriptId = data.latestScript.id;
-  }
-  renderDashboard(data);
+  renderTopicsOverview(data);
 }
 
-function renderDashboard(data) {
+function renderTopicsOverview(data) {
   const pill = document.getElementById('engineStatusPill');
   const pillText = document.getElementById('engineStatusText');
   if (data.llmReady) {
     pillText.textContent = data.settings.llmProvider.model;
     pill.classList.add('live');
   } else {
-    pillText.textContent = '公式引擎';
+    pillText.textContent = '调研公式引擎';
     pill.classList.remove('live');
   }
 
-  document.getElementById('brandSub').textContent = data.settings.accountName || 'AI 获客';
+  document.getElementById('brandSub').textContent = data.settings.accountName || '游sir';
 
-  const s = data.stats;
-  const lb = s.legBalance;
+  const s = data.stats || {};
   document.getElementById('metricStrip').innerHTML = `
-    <div class="metric-numbers">
-      <div class="metric-item">
-        <span class="metric-val" style="color:var(--green)">${s.doNowPendingCount}</span>
-        <span class="metric-lbl">待拍高分</span>
-      </div>
-      <div class="metric-item">
-        <span class="metric-val">${s.totalTopics}</span>
-        <span class="metric-lbl">选题储备</span>
-      </div>
-      <div class="metric-item">
-        <span class="metric-val">${s.totalScripts}</span>
-        <span class="metric-lbl">已出脚本</span>
-      </div>
+    <div class="metric-item">
+      <span class="metric-val">${s.totalTopics ?? 0}</span>
+      <span class="metric-lbl">选题储备</span>
     </div>
-    <div class="leg-mini-wrap">
-      <div class="leg-mini-head">
-        <span>引流 ${lb.trafficRatio}% · 承接 ${lb.trustRatio}%</span>
-        ${lb.needsMoreTrust ? '<span class="tag tag-amber">建议补连载</span>' : '<span class="tag tag-green">配比均衡</span>'}
-      </div>
-      <div class="leg-mini-bar">
-        <div class="leg-mini-traffic" style="width:${lb.trafficRatio}%"></div>
-        <div class="leg-mini-trust" style="width:${lb.trustRatio}%"></div>
-      </div>
+    <div class="metric-item">
+      <span class="metric-val" style="color:var(--primary)">${s.aiHighFitPendingCount ?? 0}</span>
+      <span class="metric-lbl">AI 高契合待选</span>
+    </div>
+    <div class="metric-item">
+      <span class="metric-val" style="color:var(--green)">${s.totalScripts ?? 0}</span>
+      <span class="metric-lbl">已写文案</span>
     </div>
   `;
-
-  const hero = document.getElementById('heroStage');
-  const latest = data.latestScript;
-  if (!latest) {
-    hero.innerHTML = `
-      <div class="hero-meta"><span class="tag tag-indigo">今日待生成</span></div>
-      <h1 class="hero-title">尚未生成今日精选脚本</h1>
-      <div class="hero-hook">点击下方按钮扫描最新 AI 选题并生成 1 篇高留存口播脚本。</div>
-      <div class="hero-actions">
-        <button type="button" class="btn btn-primary" id="btnHeroGenerate">生成今日精选</button>
-      </div>
-    `;
-    document.getElementById('btnHeroGenerate').onclick = runTodayPipelineFromHero;
-  } else {
-    const isAvatar = latest.presenterMode === 'avatar';
-    const modeLabel = isAvatar ? '数字人 + 录屏' : '真人 + 画中画';
-    const firstHook = latest.segments?.[0]?.spokenText || '';
-    hero.innerHTML = `
-      <div class="hero-meta">
-        <span class="tag tag-indigo">今日首推</span>
-        <span class="tag">${escapeHtml(modeLabel)}</span>
-        <span class="tag tag-green">质检 ${latest.lintReport?.overallScore ?? 100} 分</span>
-      </div>
-      <h1 class="hero-title">${escapeHtml(latest.titleOptions?.[0] || '')}</h1>
-      <div class="hero-hook">
-        <div class="hero-cover-line">封面大字：${escapeHtml(latest.coverText)}</div>
-        <div>${formatTtsForReading(firstHook)}</div>
-      </div>
-      <div class="hero-actions">
-        <button type="button" class="btn btn-primary" id="btnHeroOpenScript">打开脚本开拍 →</button>
-        <button type="button" class="btn btn-secondary" id="btnHeroCopyPrimary">${isAvatar ? '复制数字人配音稿' : '复制提词器口播稿'}</button>
-        <button type="button" class="btn btn-ghost" id="btnHeroRefresh">↻ 更新今日精选</button>
-      </div>
-    `;
-
-    document.getElementById('btnHeroOpenScript').onclick = () => {
-      state.selectedScriptId = latest.id;
-      switchTab('scripts');
-    };
-    document.getElementById('btnHeroCopyPrimary').onclick = () => {
-      copyText(isAvatar ? latest.avatarTtsText : latest.cleanSpokenText, isAvatar ? '数字人配音稿' : '提词器口播稿');
-    };
-    document.getElementById('btnHeroRefresh').onclick = runTodayPipelineFromHero;
-  }
 
   const runs = data.recentRuns || [];
   const latestRun = runs[0];
@@ -200,56 +138,64 @@ function renderDashboard(data) {
     ? `最近更新：${latestRun.createdAt.slice(11, 16)} · ${latestRun.notes}`
     : '最近更新：暂无记录';
 
-  document.getElementById('recentRunsList').innerHTML = runs
+  renderAiRecommendedTopics(data.aiRecommendedTopics || []);
+}
+
+function renderAiRecommendedTopics(list) {
+  const badge = document.getElementById('aiRecommendCount');
+  const box = document.getElementById('aiRecommendList');
+  badge.textContent = String(list.length);
+
+  if (!list.length) {
+    box.innerHTML = `<div class="empty-state compact-empty">暂无待挑选的 AI 高契合选题，可点击“扫描新选题”或在下方输入灵感。</div>`;
+    return;
+  }
+
+  box.innerHTML = list
     .map(
-      (r) => `
-      <div class="run-item">
-        <span>${escapeHtml(r.notes || r.runKind)}</span>
-        <span style="color:var(--text-tertiary)">${escapeHtml(r.createdAt.slice(0, 16).replace('T', ' '))}</span>
+      (t, idx) => `
+      <div class="ai-rank-item">
+        <div class="ai-rank-num">#${idx + 1}</div>
+        <div class="ai-rank-body">
+          <div class="ai-rank-title">${escapeHtml(t.title)}</div>
+          <div class="ai-rank-meta">
+            <span class="tag tag-indigo">${escapeHtml(t.topicZoneName || '综合')}</span>
+            <span class="tag tag-green">AI 契合 ${t.aiFitScore}</span>
+            <span class="tag">选题 ${t.totalScore} 分</span>
+            <span class="ai-rank-angle">${escapeHtml(t.aiCombineAngle)}</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-ai-write="${t.id}">写视频文案 →</button>
       </div>`
     )
     .join('');
-}
 
-async function runTodayPipelineFromHero(e) {
-  const btn = e.currentTarget;
-  const orig = btn.textContent;
-  setBusy(btn, true, '生成中...');
-  try {
-    const res = await apiFetch('/api/pipeline/run', { method: 'POST', body: '{}' });
-    if (res.generatedScripts?.[0]) {
-      state.selectedScriptId = res.generatedScripts[0].id;
-    }
-    showToast(`新增 ${res.scanRes.insertedCount} 条选题，已生成 ${res.generatedScripts.length} 篇脚本`, 'success');
-    await loadDashboard();
-  } catch (err) {
-    showToast(err.message, 'error');
-  } finally {
-    setBusy(btn, false, orig);
-  }
+  box.querySelectorAll('button[data-ai-write]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.dataset.aiWrite);
+      generateCopyAndOpen(id, 'ai_combine', btn);
+    });
+  });
 }
 
 async function loadStructures() {
   const data = await apiFetch('/api/structures');
   state.structures = data.structures || [];
   state.contentTypes = data.contentTypes || {};
-  const typeSel = document.getElementById('topicTypeFilter');
-  if (typeSel) {
-    const cur = typeSel.value || 'all';
-    typeSel.innerHTML = `<option value="all">全部类型</option>${Object.values(state.contentTypes)
-      .map((ct) => `<option value="${escapeHtml(ct.code)}">${escapeHtml(ct.name)}</option>`)
-      .join('')}`;
-    typeSel.value = cur;
-  }
+  state.topicZones = data.topicZones || {};
 }
 
-/* ==================== 视图 2：选题库 ==================== */
 async function loadTopics() {
   const q = document.getElementById('topicSearchInput').value.trim();
-  const leg = document.getElementById('topicLegFilter').value;
-  const contentType = document.getElementById('topicTypeFilter')?.value || 'all';
+  const sort = document.getElementById('topicSortFilter').value;
   const status = document.getElementById('topicStatusFilter').value;
-  const qs = new URLSearchParams({ q, leg, tier: state.tierFilter, contentType, status }).toString();
+  const qs = new URLSearchParams({
+    q,
+    zone: state.zoneFilter,
+    tier: state.tierFilter,
+    sort,
+    status,
+  }).toString();
   const data = await apiFetch(`/api/topics?${qs}`);
   state.topics = data.topics || [];
   renderTopics();
@@ -257,8 +203,10 @@ async function loadTopics() {
 
 function renderTopics() {
   const listEl = document.getElementById('topicsList');
+  document.getElementById('allTopicsCount').textContent = String(state.topics.length);
+
   if (!state.topics.length) {
-    listEl.innerHTML = `<div class="empty-state">暂无匹配选题，可切换筛选或点击右上角“扫描新选题”。</div>`;
+    listEl.innerHTML = `<div class="empty-state">当前选题区域暂无匹配项，可切换区域或点击右上角“扫描新选题”。</div>`;
     return;
   }
 
@@ -267,7 +215,7 @@ function renderTopics() {
       const vetoed = t.vetoFlags?.length > 0;
       const scoreClass = vetoed || t.totalScore < 65 ? 'low' : t.totalScore >= 80 ? 'high' : 'mid';
       const expanded = state.expandedTopicIds.has(t.id);
-      const legLabel = t.legType === 'trust' ? '承接腿' : '引流腿';
+      const isAiHigh = t.aiFitScore >= 75 && !vetoed;
       const recSt = state.structures.find((s) => s.code === t.recommendedStructureCode);
       const recLabel = recSt ? `${recSt.code} ${recSt.name}` : (t.recommendedStructureCode || '自动匹配');
 
@@ -282,6 +230,12 @@ function renderTopics() {
         })
         .join('');
 
+      const primaryActionBtn = vetoed
+        ? ''
+        : t.status === 'scripted'
+          ? `<button type="button" class="btn btn-secondary btn-sm" data-action="view-copy" data-id="${t.id}">查看文案</button>`
+          : `<button type="button" class="btn btn-secondary btn-sm" data-action="gen-auto" data-id="${t.id}">写文案</button>`;
+
       return `
       <div class="topic-row ${vetoed ? 'vetoed' : ''} ${expanded ? 'expanded' : ''}" data-topic-id="${t.id}">
         <div class="topic-row-main" data-toggle-row="${t.id}">
@@ -289,34 +243,42 @@ function renderTopics() {
           <div>
             <div class="topic-row-title">${escapeHtml(t.title)}</div>
             <div class="topic-row-sub">
-              <span class="tag ${t.legType === 'trust' ? 'tag-green' : 'tag-indigo'}">${legLabel}</span>
-              <span class="tag">${escapeHtml(t.contentTypeName || '老板落地案例')}</span>
-              <span>${escapeHtml(t.formulaName)}</span>
+              <span class="tag tag-indigo">${escapeHtml(t.topicZoneName || '综合')}</span>
+              ${
+                isAiHigh
+                  ? `<span class="tag tag-green">AI 契合 ${t.aiFitScore}</span>`
+                  : `<span class="tag">原题视角</span>`
+              }
+              <span>${escapeHtml(t.contentTypeName || '案例拆解')}</span>
               <span>封面：${escapeHtml(t.coverText)}</span>
-              ${t.status === 'scripted' ? '<span class="tag tag-green">已出脚本</span>' : ''}
+              ${t.status === 'scripted' ? '<span class="tag tag-green">已写文案</span>' : ''}
               ${t.status === 'published' ? `<span class="tag">${t.perfViews ?? 0}播 / ${t.perfFollowers ?? 0}粉</span>` : ''}
-              ${vetoed ? `<span class="tag tag-red">一票否决</span>` : ''}
+              ${vetoed ? `<span class="tag tag-red">已拦截</span>` : ''}
             </div>
           </div>
           <div class="topic-row-right">
-            ${!vetoed ? `<button type="button" class="btn btn-secondary btn-sm" data-action="gen-default" data-id="${t.id}">写脚本</button>` : ''}
+            ${primaryActionBtn}
             <span class="expand-chevron">▾</span>
           </div>
         </div>
 
         <div class="topic-drawer">
           <div class="drawer-meta-lines">
-            <div><strong>推荐结构：</strong>${escapeHtml(recLabel)}</div>
-            <div><strong>原始信号：</strong>${escapeHtml(t.rawSignal)}</div>
-            <div><strong>切入与缺点：</strong>${escapeHtml(t.coreAngle)}</div>
-            <div><strong>搜索词：</strong>${escapeHtml((t.seoKeywords || []).join('、'))}</div>
+            <div><strong>原始命题：</strong>${escapeHtml(t.rawSignal)}</div>
+            <div><strong>思考切口：</strong>${escapeHtml(t.coreAngle)}</div>
+            <div><strong>AI 结合评估（${t.aiFitScore}分）：</strong>${escapeHtml(t.aiCombineAngle)}</div>
+            <div><strong>建议叙事结构：</strong>${escapeHtml(recLabel)} · <strong>核心词：</strong>${escapeHtml((t.seoKeywords || []).join('、'))}</div>
           </div>
           ${vetoed ? `<div class="veto-inline">拦截原因：${escapeHtml(t.vetoFlags.join('；'))}</div>` : ''}
           ${t.perfDiagnosis ? `<div class="diagnosis-result">${escapeHtml(t.perfDiagnosis)}</div>` : ''}
           <div class="dim-bars-grid">${dimsHtml}</div>
           <div class="drawer-actions">
-            <button type="button" class="btn btn-ghost btn-sm" data-action="gen-avatar" data-id="${t.id}">数字人脚本</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-action="gen-real" data-id="${t.id}">真人脚本</button>
+            ${
+              !vetoed
+                ? `<button type="button" class="btn btn-ghost btn-sm" data-action="gen-ai" data-id="${t.id}">结合 AI 写文案</button>
+                   <button type="button" class="btn btn-ghost btn-sm" data-action="gen-original" data-id="${t.id}">按原题视角写文案</button>`
+                : ''
+            }
             <button type="button" class="btn btn-ghost btn-sm" data-action="feedback" data-id="${t.id}">数据复盘</button>
             <button type="button" class="btn btn-danger-ghost btn-sm" data-action="delete" data-id="${t.id}">删除</button>
           </div>
@@ -346,37 +308,44 @@ function renderTopics() {
   });
 }
 
+async function generateCopyAndOpen(topicId, angleMode, btn) {
+  const orig = btn ? btn.textContent : '';
+  if (btn) setBusy(btn, true, '撰写中...');
+  try {
+    const res = await apiFetch('/api/scripts/generate', {
+      method: 'POST',
+      body: JSON.stringify({ topicId, angleMode }),
+    });
+    state.selectedScriptId = res.script.id;
+    state.isEditingScript = false;
+    showToast('已生成视频文案', 'success');
+    switchTab('scripts');
+    loadTopicsOverview();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    if (btn) setBusy(btn, false, orig);
+  }
+}
+
 async function handleTopicAction(btn) {
   const action = btn.dataset.action;
   const id = Number(btn.dataset.id);
   const topic = state.topics.find((t) => t.id === id);
 
-  if (action === 'gen-default' || action === 'gen-avatar' || action === 'gen-real') {
-    const mode =
-      action === 'gen-avatar'
-        ? 'avatar'
-        : action === 'gen-real'
-          ? 'real_person'
-          : topic?.legType === 'trust'
-            ? 'real_person'
-            : state.settings?.defaultPresenterMode || 'avatar';
-    const orig = btn.textContent;
-    setBusy(btn, true, '生成中...');
-    try {
-      const res = await apiFetch('/api/scripts/generate', {
-        method: 'POST',
-        body: JSON.stringify({ topicId: id, presenterMode: mode }),
-      });
-      state.selectedScriptId = res.script.id;
-      state.isEditingScript = false;
-      showToast(`已生成脚本 #${res.script.id}`, 'success');
-      switchTab('scripts');
-      loadDashboard();
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setBusy(btn, false, orig);
+  if (action === 'gen-auto') {
+    await generateCopyAndOpen(id, 'auto', btn);
+  } else if (action === 'gen-ai') {
+    await generateCopyAndOpen(id, 'ai_combine', btn);
+  } else if (action === 'gen-original') {
+    await generateCopyAndOpen(id, 'original', btn);
+  } else if (action === 'view-copy') {
+    await loadScripts();
+    const existing = state.scripts.find((s) => s.topicId === id);
+    if (existing) {
+      state.selectedScriptId = existing.id;
     }
+    switchTab('scripts');
   } else if (action === 'feedback') {
     openFeedbackModal(topic);
   } else if (action === 'delete') {
@@ -384,11 +353,11 @@ async function handleTopicAction(btn) {
     state.expandedTopicIds.delete(id);
     showToast('已删除选题', 'success');
     loadTopics();
-    loadDashboard();
+    loadTopicsOverview();
   }
 }
 
-/* ==================== 视图 3：脚本 ==================== */
+/* ==================== 视图 2：视频文案（选题区域 + 纯净正文 + 文案体检） ==================== */
 async function loadScripts() {
   const data = await apiFetch('/api/scripts');
   state.scripts = data.scripts || [];
@@ -401,7 +370,13 @@ async function loadScripts() {
     state.selectedScriptId = current.id;
     renderScriptWorkspace(current);
   } else {
-    document.getElementById('workshopMain').innerHTML = `<div class="empty-state">暂无脚本，可在“今日”或“选题库”生成。</div>`;
+    document.getElementById('workshopMain').innerHTML = `
+      <div class="empty-state">
+        <div style="margin-bottom:12px;">还没有生成视频文案</div>
+        <button type="button" class="btn btn-primary" id="btnGoPickTopic">去「优质选题」挑选课题 →</button>
+      </div>`;
+    const goBtn = document.getElementById('btnGoPickTopic');
+    if (goBtn) goBtn.onclick = () => switchTab('topics');
     document.getElementById('linterPanelBody').innerHTML = `<div class="empty-state">暂无数据</div>`;
   }
 }
@@ -410,16 +385,16 @@ function renderScriptsSidebar() {
   document.getElementById('scriptCountBadge').textContent = String(state.scripts.length);
   const listEl = document.getElementById('scriptsSidebarList');
   if (!state.scripts.length) {
-    listEl.innerHTML = `<div class="empty-state">暂无脚本</div>`;
+    listEl.innerHTML = `<div class="empty-state">暂无文案</div>`;
     return;
   }
   listEl.innerHTML = state.scripts
     .map(
       (s) => `
       <button type="button" class="script-nav-item ${s.id === state.selectedScriptId ? 'active' : ''}" data-script-id="${s.id}">
-        <div class="script-nav-title">${escapeHtml(s.titleOptions?.[0] || s.topicTitle || `脚本 #${s.id}`)}</div>
+        <div class="script-nav-title">${escapeHtml(s.titleOptions?.[0] || s.topicTitle || `文案 #${s.id}`)}</div>
         <div class="script-nav-sub">
-          <span>${s.presenterMode === 'avatar' ? '数字人' : '真人出镜'}</span>
+          <span>${escapeHtml(s.topicZoneName || '综合')} · ${s.aiAngleMode === 'ai_combine' ? '结合AI' : '原题视角'}</span>
           <span>${s.lintReport?.overallScore ?? 100}分</span>
         </div>
       </button>`
@@ -439,7 +414,6 @@ function renderScriptsSidebar() {
 
 function renderScriptWorkspace(script) {
   const mainEl = document.getElementById('workshopMain');
-  const isAvatar = script.presenterMode === 'avatar';
   const editing = state.isEditingScript;
   const stObj = state.structures.find((s) => s.code === script.structureCode);
   const ctName = state.contentTypes[script.contentType]?.name || '';
@@ -447,117 +421,133 @@ function renderScriptWorkspace(script) {
     ? `${script.structureCode} ${script.structureName || stObj?.name || ''}`
     : script.hookType;
   const structureOptionsHtml = [
-    '<option value="">自动匹配结构</option>',
+    '<option value="">自动匹配调研结构</option>',
     ...state.structures.map(
       (st) =>
         `<option value="${escapeHtml(st.code)}" ${script.structureCode === st.code ? 'selected' : ''}>${escapeHtml(st.code)} ${escapeHtml(st.name)}</option>`
     ),
   ].join('');
 
+  const paragraphs = (script.paragraphs && script.paragraphs.length > 0)
+    ? script.paragraphs
+    : String(script.fullText || '').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+
   mainEl.innerHTML = `
-    <div class="stage-toolbar">
-      <div class="stage-toolbar-left">
-        <select id="wsModeSelect" class="compact-select">
-          <option value="avatar" ${isAvatar ? 'selected' : ''}>数字人 + 录屏</option>
-          <option value="real_person" ${!isAvatar ? 'selected' : ''}>真人 + 画中画</option>
-        </select>
-        <select id="wsTierSelect" class="compact-select">
-          <option value="short_60s" ${script.durationTier === 'short_60s' ? 'selected' : ''}>60秒短片</option>
-          <option value="mid_2_4m" ${script.durationTier === 'mid_2_4m' ? 'selected' : ''}>2-4分实测</option>
-          <option value="long_5_10m" ${script.durationTier === 'long_5_10m' ? 'selected' : ''}>5-10分深度</option>
-        </select>
-        <select id="wsStructureSelect" class="compact-select">
-          ${structureOptionsHtml}
-        </select>
-        <button type="button" class="btn btn-ghost btn-sm" id="btnRegenScript">↻ 重生成</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="btnToggleEdit">${editing ? '取消编辑' : '编辑台词'}</button>
+    <!-- 上半区：独立的选题区域 -->
+    <div class="topic-context-zone">
+      <div class="context-zone-head">
+        <div class="context-zone-tags">
+          <span class="zone-badge">选题区域 · ${escapeHtml(script.topicZoneName || '综合观察')}</span>
+          ${script.topicScore ? `<span class="tag">选题评分 ${script.topicScore}</span>` : ''}
+          <span class="tag ${script.topicAiFitScore >= 75 ? 'tag-green' : ''}">AI 契合 ${script.topicAiFitScore ?? 0}</span>
+        </div>
+        <button type="button" class="btn-link" id="btnBackToTopics">更换选题</button>
       </div>
-      <div class="stage-toolbar-right">
-        ${
-          editing
-            ? `<button type="button" class="btn btn-primary btn-sm" id="btnSaveScriptEdits">保存并重检</button>`
-            : `<button type="button" class="btn btn-primary btn-sm" id="btnPrimaryCopy">${isAvatar ? '复制数字人配音稿' : '复制提词器口播稿'}</button>`
-        }
-        <button type="button" class="btn btn-ghost btn-sm" id="btnSecondaryCopy">${isAvatar ? '复制纯享稿' : '复制TTS稿'}</button>
-        <a class="btn btn-ghost btn-sm" href="/api/scripts/${script.id}/export">导出 .md</a>
+      <div class="context-zone-lines">
+        <div><strong>原始命题：</strong>${escapeHtml(script.topicRawSignal || script.topicTitle || '')}</div>
+        ${script.topicCoreAngle ? `<div><strong>思考切口：</strong>${escapeHtml(script.topicCoreAngle)}</div>` : ''}
+        ${script.topicAiCombineAngle ? `<div><strong>AI 结合建议：</strong>${escapeHtml(script.topicAiCombineAngle)}</div>` : ''}
       </div>
     </div>
 
-    <div class="stage-title-row">
-      <h2 class="stage-title">${escapeHtml(script.titleOptions?.[0] || '')}</h2>
-      <button type="button" class="btn btn-ghost btn-sm" id="btnCopyTitle0">复制标题</button>
-    </div>
-
-    <div class="stage-tags">
-      <span class="tag tag-indigo">封面：${escapeHtml(script.coverText)}</span>
-      <span class="tag">${escapeHtml(structureLabel)}</span>
-      ${ctName ? `<span class="tag">${escapeHtml(ctName)}</span>` : ''}
-      <span class="tag">${escapeHtml((script.hashtags || []).join(' '))}</span>
-    </div>
-
-    <details class="pack-more">
-      <summary>备选标题、必念检索词与混音参数</summary>
-      <div class="pack-more-body">
-        ${stObj?.basis ? `<div><strong>研究依据：</strong>${escapeHtml(stObj.basis)}</div>` : ''}
-        <div><strong>备选标题：</strong>${escapeHtml((script.titleOptions || []).slice(1).join(' ｜ '))}</div>
-        <div><strong>前30秒 ASR 必念词：</strong>${escapeHtml((script.asrKeywords || []).join('、'))}</div>
-        <div><strong>混音标准：</strong>${escapeHtml(script.bgmMixGuide)}</div>
-      </div>
-    </details>
-
-    <div class="timeline-list">
-      ${(script.segments || [])
-        .map(
-          (seg, idx) => `
-        <div class="timeline-item">
-          <div class="timeline-head">
-            <span class="timeline-time">${escapeHtml(seg.timeRange)}</span>
-            <span class="timeline-phase">${escapeHtml(seg.phase)}</span>
-          </div>
+    <!-- 下半区：纯净的视频文案区 -->
+    <div class="copy-stage-zone">
+      <div class="stage-toolbar">
+        <div class="stage-toolbar-left">
+          <select id="wsAngleSelect" class="compact-select">
+            <option value="ai_combine" ${script.aiAngleMode === 'ai_combine' ? 'selected' : ''}>结合 AI 视角</option>
+            <option value="original" ${script.aiAngleMode === 'original' ? 'selected' : ''}>保持原题视角</option>
+          </select>
+          <select id="wsTierSelect" class="compact-select">
+            <option value="short_60s" ${script.durationTier === 'short_60s' ? 'selected' : ''}>精炼短篇</option>
+            <option value="mid_2_4m" ${script.durationTier === 'mid_2_4m' ? 'selected' : ''}>标准中篇</option>
+            <option value="long_5_10m" ${script.durationTier === 'long_5_10m' ? 'selected' : ''}>深度长篇</option>
+          </select>
+          <select id="wsStructureSelect" class="compact-select">
+            ${structureOptionsHtml}
+          </select>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnRegenScript">↻ 重新撰写</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnToggleEdit">${editing ? '取消编辑' : '编辑文案'}</button>
+        </div>
+        <div class="stage-toolbar-right">
           ${
             editing
-              ? `<textarea class="timeline-spoken-edit" data-seg-idx="${idx}" rows="3">${escapeHtml(seg.spokenText)}</textarea>`
-              : `<div class="timeline-spoken-read">${formatTtsForReading(seg.spokenText)}</div>`
+              ? `<button type="button" class="btn btn-primary btn-sm" id="btnSaveScriptEdits">保存并体检</button>`
+              : `<button type="button" class="btn btn-primary btn-sm" id="btnPrimaryCopy">复制文案</button>`
           }
-          <div class="timeline-cues-line">
-            <span><strong>画面：</strong>${escapeHtml(seg.visualCue)}</span>
-            <span><strong>字幕：</strong>${escapeHtml(seg.subtitleCard)} · <strong>声效：</strong>${escapeHtml(seg.audioCue)}</span>
-          </div>
-        </div>`
-        )
-        .join('')}
-    </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnCopyTitle0">复制标题</button>
+          <a class="btn btn-ghost btn-sm" href="/api/scripts/${script.id}/export">导出 .md</a>
+        </div>
+      </div>
 
-    <div class="stage-footer-box">
-      <strong>尾段截屏清单</strong>
-      <pre>${escapeHtml(script.checklistCard)}</pre>
-      <div><strong>评论埋点：</strong>${escapeHtml(script.commentTrigger)}</div>
+      ${
+        editing
+          ? `
+          <div class="edit-meta-fields">
+            <label class="field">
+              <span>视频主标题</span>
+              <input type="text" id="editTitleInput" value="${escapeHtml(script.titleOptions?.[0] || '')}" />
+            </label>
+            <label class="field">
+              <span>封面短句（≤12字）</span>
+              <input type="text" id="editCoverInput" maxlength="12" value="${escapeHtml(script.coverText || '')}" />
+            </label>
+          </div>
+          <textarea class="pure-copy-editor" id="editFullTextArea" rows="16">${escapeHtml(script.fullText || '')}</textarea>
+        `
+          : `
+          <div class="stage-title-row">
+            <h2 class="stage-title">${escapeHtml(script.titleOptions?.[0] || '')}</h2>
+          </div>
+
+          <div class="stage-tags">
+            <span class="tag tag-indigo">封面：${escapeHtml(script.coverText)}</span>
+            <span class="tag">${escapeHtml(structureLabel)}</span>
+            ${ctName ? `<span class="tag">${escapeHtml(ctName)}</span>` : ''}
+            <span class="tag">${escapeHtml((script.hashtags || []).join(' '))}</span>
+          </div>
+
+          <details class="pack-more">
+            <summary>备选标题与结构依据</summary>
+            <div class="pack-more-body">
+              ${stObj?.basis ? `<div><strong>调研依据：</strong>${escapeHtml(stObj.basis)}</div>` : ''}
+              <div><strong>备选标题：</strong>${escapeHtml((script.titleOptions || []).slice(1).join(' ｜ ') || '无')}</div>
+            </div>
+          </details>
+
+          <article class="pure-copy-article">
+            ${paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join('')}
+          </article>
+        `
+      }
     </div>
   `;
 
+  document.getElementById('btnBackToTopics').onclick = () => switchTab('topics');
   document.getElementById('btnCopyTitle0').onclick = () => copyText(script.titleOptions?.[0] || '', '主标题');
-  document.getElementById('btnSecondaryCopy').onclick = () =>
-    copyText(isAvatar ? script.cleanSpokenText : script.avatarTtsText, isAvatar ? '纯享口播稿' : 'TTS配音稿');
 
   if (!editing) {
     document.getElementById('btnPrimaryCopy').onclick = () =>
-      copyText(isAvatar ? script.avatarTtsText : script.cleanSpokenText, isAvatar ? '数字人配音稿' : '提词器口播稿');
+      copyText(`${script.titleOptions?.[0] || ''}\n\n${script.fullText || ''}`.trim(), '视频文案');
   } else {
     document.getElementById('btnSaveScriptEdits').onclick = async () => {
-      const updatedSegments = (script.segments || []).map((seg, idx) => {
-        const ta = mainEl.querySelector(`textarea[data-seg-idx="${idx}"]`);
-        return { ...seg, spokenText: ta ? ta.value : seg.spokenText };
-      });
+      const nextTitle = document.getElementById('editTitleInput').value.trim();
+      const nextCover = document.getElementById('editCoverInput').value.trim();
+      const nextFullText = document.getElementById('editFullTextArea').value;
       const res = await apiFetch(`/api/scripts/${script.id}`, {
         method: 'PUT',
-        body: JSON.stringify({ segments: updatedSegments }),
+        body: JSON.stringify({
+          title: nextTitle,
+          coverText: nextCover,
+          fullText: nextFullText,
+        }),
       });
       state.isEditingScript = false;
       const idx = state.scripts.findIndex((s) => s.id === script.id);
       if (idx !== -1) state.scripts[idx] = res.script;
       renderScriptWorkspace(res.script);
       renderScriptsSidebar();
-      showToast(`已保存并重检：${res.script.lintReport.overallScore} 分`, 'success');
+      showToast(`已保存并体检：${res.script.lintReport.overallScore} 分`, 'success');
     };
   }
 
@@ -567,25 +557,29 @@ function renderScriptWorkspace(script) {
   };
 
   document.getElementById('btnRegenScript').onclick = async () => {
-    const mode = document.getElementById('wsModeSelect').value;
+    const angleMode = document.getElementById('wsAngleSelect').value;
     const tier = document.getElementById('wsTierSelect').value;
     const structureCode = document.getElementById('wsStructureSelect')?.value || '';
     const btn = document.getElementById('btnRegenScript');
-    setBusy(btn, true, '生成中...');
+    setBusy(btn, true, '撰写中...');
     try {
       const res = await apiFetch('/api/scripts/generate', {
         method: 'POST',
-        body: JSON.stringify({ topicId: script.topicId, presenterMode: mode, durationTier: tier, structureCode }),
+        body: JSON.stringify({
+          topicId: script.topicId,
+          durationTier: tier,
+          structureCode,
+          angleMode,
+        }),
       });
       state.selectedScriptId = res.script.id;
       state.isEditingScript = false;
-      showToast('已按新模式重生成', 'success');
+      showToast('已按新设置重新撰写文案', 'success');
       await loadScripts();
-      loadDashboard();
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
-      setBusy(btn, false, '↻ 重生成');
+      setBusy(btn, false, '↻ 重新撰写');
     }
   };
 
@@ -638,21 +632,14 @@ function renderLinterPanel(script) {
   }
 }
 
-/* ==================== 视图 4：设置 ==================== */
-function syncSegmentedGroup(containerId, hiddenInputId, value) {
-  document.getElementById(hiddenInputId).value = value;
-  document.querySelectorAll(`#${containerId} .seg-btn`).forEach((b) => {
-    b.classList.toggle('active', b.dataset.val === String(value));
-  });
-}
-
+/* ==================== 视图 3：设置 ==================== */
 function syncLlmVisibility() {
   const checked = document.getElementById('cfgLlmEnabled').checked;
   document.getElementById('llmConfigBody').classList.toggle('hidden', !checked);
   const model = document.getElementById('cfgLlmModel').value.trim();
   document.getElementById('llmSwitchSub').textContent = checked
     ? `已启用 · ${model || '待填模型'}`
-    : '未启用 · 使用内置公式引擎';
+    : '未启用 · 使用内置调研公式引擎';
 }
 
 function syncScheduleSummary() {
@@ -672,8 +659,6 @@ function renderSettings(cfg, cli) {
   document.getElementById('cfgAccountName').value = cfg.accountName || '';
   document.getElementById('cfgSeriesTitle').value = cfg.seriesTitle || '';
   document.getElementById('cfgSeriesEp').value = cfg.seriesNextEpisode || 1;
-  syncSegmentedGroup('quotaSegmented', 'cfgDailyQuota', String(cfg.dailyScriptQuota || 1));
-  syncSegmentedGroup('defaultModeSegmented', 'cfgDefaultMode', cfg.defaultPresenterMode || 'avatar');
   document.getElementById('cfgDefaultTier').value = cfg.defaultDurationTier || 'mid_2_4m';
   document.getElementById('cfgTargetAudience').value = cfg.targetAudience || '';
   document.getElementById('cfgConversionCta').value = cfg.conversionCta || '';
@@ -721,30 +706,14 @@ function bindEvents() {
 
   document.getElementById('engineStatusPill').addEventListener('click', () => switchTab('settings'));
 
-  document.getElementById('btnQuickScan').addEventListener('click', async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const btn = document.getElementById('btnQuickScan');
-    setBusy(btn, true, '扫描中...');
-    try {
-      const res = await apiFetch('/api/scan', { method: 'POST', body: '{}' });
-      showToast(`新入库 ${res.insertedCount} 条选题`, 'success');
-      loadDashboard();
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setBusy(btn, false, '扫描题库');
-    }
-  });
-
   document.getElementById('btnScanTopics').addEventListener('click', async () => {
     const btn = document.getElementById('btnScanTopics');
     setBusy(btn, true, '扫描中...');
     try {
       const res = await apiFetch('/api/scan', { method: 'POST', body: '{}' });
       showToast(`新增 ${res.insertedCount} 条选题`, 'success');
+      loadTopicsOverview();
       loadTopics();
-      loadDashboard();
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
@@ -757,7 +726,7 @@ function bindEvents() {
     const rawIdea = document.getElementById('manualRawIdea').value.trim();
     if (!rawIdea) return;
     const btn = document.getElementById('btnManualTransform');
-    setBusy(btn, true, '转化中...');
+    setBusy(btn, true, '评估中...');
     try {
       const res = await apiFetch('/api/topics/manual', {
         method: 'POST',
@@ -768,18 +737,29 @@ function bindEvents() {
         }),
       });
       document.getElementById('manualRawIdea').value = '';
-      showToast(`已入库：${res.topic.totalScore} 分`, 'success');
-      await loadDashboard();
+      showToast(`已入库：选题 ${res.topic.totalScore} 分 · AI契合 ${res.topic.aiFitScore}`, 'success');
       state.expandedTopicIds.add(res.topic.id);
-      switchTab('topics');
+      await loadTopicsOverview();
+      await loadTopics();
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
-      setBusy(btn, false, '转化入库');
+      setBusy(btn, false, '评估入库');
     }
   });
 
-  // 选题库筛选
+  // 选题区域分段
+  document.querySelectorAll('#zoneSegmented .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.zoneFilter = btn.dataset.zone;
+      document.querySelectorAll('#zoneSegmented .seg-btn').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      loadTopics();
+    });
+  });
+
+  // 质量档位分段
   document.querySelectorAll('#tierSegmented .seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.tierFilter = btn.dataset.tier;
@@ -790,7 +770,7 @@ function bindEvents() {
     });
   });
 
-  ['topicLegFilter', 'topicTypeFilter', 'topicStatusFilter'].forEach((id) => {
+  ['topicSortFilter', 'topicStatusFilter'].forEach((id) => {
     document.getElementById(id).addEventListener('change', loadTopics);
   });
   document.getElementById('topicSearchInput').addEventListener('input', () => {
@@ -798,14 +778,7 @@ function bindEvents() {
     window.__topicSearchTimer = setTimeout(loadTopics, 220);
   });
 
-  // 设置页分段器与开关
-  document.querySelectorAll('#quotaSegmented .seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => syncSegmentedGroup('quotaSegmented', 'cfgDailyQuota', btn.dataset.val));
-  });
-  document.querySelectorAll('#defaultModeSegmented .seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => syncSegmentedGroup('defaultModeSegmented', 'cfgDefaultMode', btn.dataset.val));
-  });
-
+  // 设置页开关
   document.getElementById('cfgLlmEnabled').addEventListener('change', syncLlmVisibility);
   document.getElementById('cfgScheduleEnabled').addEventListener('change', syncScheduleSummary);
   document.getElementById('cfgScheduleTime').addEventListener('change', syncScheduleSummary);
@@ -823,8 +796,6 @@ function bindEvents() {
       accountName: document.getElementById('cfgAccountName').value.trim(),
       seriesTitle: document.getElementById('cfgSeriesTitle').value.trim(),
       seriesNextEpisode: Number(document.getElementById('cfgSeriesEp').value || 1),
-      dailyScriptQuota: Number(document.getElementById('cfgDailyQuota').value || 1),
-      defaultPresenterMode: document.getElementById('cfgDefaultMode').value,
       defaultDurationTier: document.getElementById('cfgDefaultTier').value,
       targetAudience: document.getElementById('cfgTargetAudience').value.trim(),
       conversionCta: document.getElementById('cfgConversionCta').value.trim(),
@@ -849,7 +820,7 @@ function bindEvents() {
     });
     state.settings = res.settings;
     showToast('设置已保存', 'success');
-    loadDashboard();
+    loadTopicsOverview();
   });
 
   document.getElementById('btnTestLlm').addEventListener('click', async () => {
@@ -883,7 +854,7 @@ function bindEvents() {
 
   document.getElementById('btnCopySchedulerCmd').addEventListener('click', () => {
     const t = document.getElementById('cfgScheduleTime').value || '08:30';
-    const cmd = `schtasks /Create /SC DAILY /TN "DouyinAIGrowthDaily" /TR "node e:\\codex-all\\viedio_study\\studio\\cli-daily.mjs" /ST ${t} /F`;
+    const cmd = `schtasks /Create /SC DAILY /TN "TopicCopyDailyScan" /TR "node e:\\codex-all\\viedio_study\\studio\\cli-daily.mjs" /ST ${t} /F`;
     copyText(cmd, '计划任务命令');
   });
 
@@ -922,4 +893,4 @@ function bindEvents() {
 }
 
 bindEvents();
-Promise.all([loadStructures(), loadDashboard()]).catch((err) => showToast(err.message, 'error'));
+Promise.all([loadStructures(), loadTopicsOverview(), loadTopics()]).catch((err) => showToast(err.message, 'error'));

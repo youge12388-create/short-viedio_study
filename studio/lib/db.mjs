@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { CONTENT_TYPES, classifyContentType, pickStructure } from './structures.mjs';
+import {
+  CONTENT_TYPES,
+  TOPIC_ZONES,
+  classifyContentType,
+  classifyTopicZone,
+  pickStructure,
+} from './structures.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const STUDIO_ROOT = path.resolve(__dirname, '..');
@@ -11,14 +17,15 @@ export const EXPORTS_DIR = path.join(STUDIO_ROOT, 'exports');
 export const DB_PATH = path.join(DATA_DIR, 'studio.db');
 export const CONFIG_JSON_PATH = path.join(DATA_DIR, 'config.json');
 
+const SCHEMA_MIGRATION_VERSION = 'v2_topic_copy_studio_r2';
+
 export const DEFAULT_SETTINGS = {
-  accountName: '游sir说AI落地',
-  targetAudience: '中小企业老板（主：降本增效/自动获客/省人工）+ C端超级个体（辅：办公提效/一人公司）',
-  seriesTitle: '《老板的AI降本获客实录》',
+  accountName: '游sir',
+  targetAudience: '泛大众与深度思考人群（宽切口共鸣 + 真实调研视角）',
+  seriesTitle: '《深度拆解专栏》',
   seriesNextEpisode: 1,
-  conversionCta: '这套流程我整理在主页置顶那一期里，需要的可以去看。',
+  conversionCta: '',
   dailyScriptQuota: 1,
-  defaultPresenterMode: 'avatar',
   defaultDurationTier: 'mid_2_4m',
   scheduleEnabled: false,
   scheduleTime: '08:30',
@@ -39,6 +46,60 @@ function ensureDirs() {
   fs.mkdirSync(EXPORTS_DIR, { recursive: true });
 }
 
+function getColumnNames(db, tableName) {
+  return db.prepare(`PRAGMA table_info(${tableName})`).all().map((r) => r.name);
+}
+
+function ensureColumn(db, tableName, colName, colDef) {
+  const cols = getColumnNames(db, tableName);
+  if (!cols.includes(colName)) {
+    db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${colName} ${colDef};`);
+  }
+}
+
+function runSchemaMigrations(db) {
+  ensureColumn(db, 'topics', 'topic_zone', "TEXT NOT NULL DEFAULT 'tech_trend'");
+  ensureColumn(db, 'topics', 'ai_fit_score', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'topics', 'ai_combine_angle', "TEXT NOT NULL DEFAULT ''");
+
+  ensureColumn(db, 'scripts', 'full_text', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, 'scripts', 'ai_angle_mode', "TEXT NOT NULL DEFAULT 'auto'");
+
+  const verRow = db.prepare("SELECT value FROM settings WHERE key = 'schemaMigrationVersion'").get();
+  let currentVer = '';
+  if (verRow?.value) {
+    try {
+      currentVer = JSON.parse(verRow.value);
+    } catch {
+      currentVer = String(verRow.value);
+    }
+  }
+
+  if (currentVer !== SCHEMA_MIGRATION_VERSION) {
+    // 清理旧版残留字段中含旧定位字样的配置，同时完整保留用户的大模型与飞书、定时配置
+    const rawSettings = readSettingsMapInternal(db);
+    const hasOldBrand = (val) => /获客|AI落地|说AI落地|数字人|全网吹爆/.test(String(val || ''));
+    const nextSettings = mergeSettings(DEFAULT_SETTINGS, {
+      ...rawSettings,
+      accountName: hasOldBrand(rawSettings.accountName) ? DEFAULT_SETTINGS.accountName : rawSettings.accountName,
+      targetAudience: hasOldBrand(rawSettings.targetAudience) ? DEFAULT_SETTINGS.targetAudience : rawSettings.targetAudience,
+      seriesTitle: hasOldBrand(rawSettings.seriesTitle) ? DEFAULT_SETTINGS.seriesTitle : rawSettings.seriesTitle,
+      conversionCta:
+        hasOldBrand(rawSettings.conversionCta) || /置顶那一期|置顶连载|工作流配置表|落地方案/.test(String(rawSettings.conversionCta || ''))
+          ? ''
+          : rawSettings.conversionCta,
+    });
+    saveSettingsInternal(db, nextSettings);
+
+    // 清除旧版遗留的脏选题、脏脚本与旧启动日志，随后由 ensureSeedData 重新载入干净的多区域选题池
+    db.exec('DELETE FROM scripts; DELETE FROM topics; DELETE FROM scan_runs;');
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
+      'schemaMigrationVersion',
+      JSON.stringify(SCHEMA_MIGRATION_VERSION)
+    );
+  }
+}
+
 export function getDb() {
   if (dbInstance) return dbInstance;
   ensureDirs();
@@ -55,6 +116,9 @@ export function getDb() {
       raw_signal TEXT NOT NULL,
       source_type TEXT NOT NULL,
       source_url TEXT DEFAULT '',
+      topic_zone TEXT NOT NULL DEFAULT 'tech_trend',
+      ai_fit_score INTEGER NOT NULL DEFAULT 0,
+      ai_combine_angle TEXT NOT NULL DEFAULT '',
       title TEXT NOT NULL,
       cover_text TEXT NOT NULL,
       formula_code TEXT NOT NULL,
@@ -78,7 +142,7 @@ export function getDb() {
     CREATE TABLE IF NOT EXISTS scripts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       topic_id INTEGER NOT NULL,
-      presenter_mode TEXT NOT NULL,
+      presenter_mode TEXT NOT NULL DEFAULT 'copy',
       duration_tier TEXT NOT NULL,
       hook_type TEXT NOT NULL,
       title_options_json TEXT NOT NULL DEFAULT '[]',
@@ -88,6 +152,8 @@ export function getDb() {
       segments_json TEXT NOT NULL DEFAULT '[]',
       avatar_tts_text TEXT NOT NULL DEFAULT '',
       clean_spoken_text TEXT NOT NULL DEFAULT '',
+      full_text TEXT NOT NULL DEFAULT '',
+      ai_angle_mode TEXT NOT NULL DEFAULT 'auto',
       checklist_card TEXT NOT NULL DEFAULT '',
       comment_trigger TEXT NOT NULL DEFAULT '',
       bgm_mix_guide TEXT NOT NULL DEFAULT '',
@@ -110,7 +176,22 @@ export function getDb() {
   `);
   dbInstance = db;
   initDefaultSettings(db);
+  runSchemaMigrations(db);
   return db;
+}
+
+function readSettingsMapInternal(db) {
+  const rows = db.prepare('SELECT key, value FROM settings').all();
+  const obj = {};
+  for (const row of rows) {
+    if (row.key === 'schemaMigrationVersion') continue;
+    try {
+      obj[row.key] = JSON.parse(row.value);
+    } catch {
+      obj[row.key] = row.value;
+    }
+  }
+  return obj;
 }
 
 function initDefaultSettings(db) {
@@ -142,9 +223,6 @@ function mergeSettings(base, patch) {
   next.dailyScriptQuota = Number.isFinite(quota) ? Math.min(5, Math.max(1, Math.round(quota))) : 1;
   const ep = Number(next.seriesNextEpisode);
   next.seriesNextEpisode = Number.isFinite(ep) && ep >= 1 ? Math.round(ep) : 1;
-  if (!['avatar', 'real_person'].includes(next.defaultPresenterMode)) {
-    next.defaultPresenterMode = 'avatar';
-  }
   if (!['short_60s', 'mid_2_4m', 'long_5_10m'].includes(next.defaultDurationTier)) {
     next.defaultDurationTier = 'mid_2_4m';
   }
@@ -160,24 +238,10 @@ function saveSettingsInternal(db, settings) {
   fs.writeFileSync(CONFIG_JSON_PATH, JSON.stringify(settings, null, 2), 'utf8');
 }
 
-const OLD_DEFAULT_CTA = '想拿这套现成工作流配置表的老板，看我主页置顶连载，同款落地方案直接照抄';
-
 export function getRawSettings() {
   const db = getDb();
-  const rows = db.prepare('SELECT key, value FROM settings').all();
-  const obj = {};
-  for (const row of rows) {
-    try {
-      obj[row.key] = JSON.parse(row.value);
-    } catch {
-      obj[row.key] = row.value;
-    }
-  }
-  const merged = mergeSettings(DEFAULT_SETTINGS, obj);
-  if (merged.conversionCta === OLD_DEFAULT_CTA) {
-    merged.conversionCta = DEFAULT_SETTINGS.conversionCta;
-  }
-  return merged;
+  const obj = readSettingsMapInternal(db);
+  return mergeSettings(DEFAULT_SETTINGS, obj);
 }
 
 export function maskApiKey(key) {
@@ -239,11 +303,19 @@ function parseJsonSafe(str, fallback) {
 
 export function hydrateTopic(row) {
   if (!row) return null;
+  const resolvedZone = TOPIC_ZONES[row.topic_zone]
+    ? row.topic_zone
+    : classifyTopicZone({ rawSignal: row.raw_signal, title: row.title });
+
   const base = {
     id: row.id,
     rawSignal: row.raw_signal,
     sourceType: row.source_type,
     sourceUrl: row.source_url,
+    topicZone: resolvedZone,
+    topicZoneName: TOPIC_ZONES[resolvedZone]?.name || '科技与趋势',
+    aiFitScore: Number(row.ai_fit_score || 0),
+    aiCombineAngle: row.ai_combine_angle || '',
     title: row.title,
     coverText: row.cover_text,
     formulaCode: row.formula_code,
@@ -264,7 +336,7 @@ export function hydrateTopic(row) {
     updatedAt: row.updated_at,
   };
   const contentType = classifyContentType(base);
-  const contentTypeName = CONTENT_TYPES[contentType]?.name || '老板落地案例';
+  const contentTypeName = CONTENT_TYPES[contentType]?.name || '真实案例拆解';
   const recommendedStructureCode = pickStructure(contentType);
   return {
     ...base,
@@ -277,24 +349,31 @@ export function hydrateTopic(row) {
 export function insertTopic(topic) {
   const db = getDb();
   const ts = nowIso();
+  const topicZone = TOPIC_ZONES[topic.topicZone]
+    ? topic.topicZone
+    : classifyTopicZone({ rawSignal: topic.rawSignal, title: topic.title });
+
   const stmt = db.prepare(`
     INSERT INTO topics (
-      raw_signal, source_type, source_url, title, cover_text,
-      formula_code, formula_name, leg_type, audience_tag,
+      raw_signal, source_type, source_url, topic_zone, ai_fit_score, ai_combine_angle,
+      title, cover_text, formula_code, formula_name, leg_type, audience_tag,
       seo_keywords, core_angle, scores_json, total_score,
       veto_flags, tier_decision, status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const res = stmt.run(
     topic.rawSignal,
     topic.sourceType,
     topic.sourceUrl || '',
+    topicZone,
+    Math.round(Number(topic.aiFitScore || 0)),
+    topic.aiCombineAngle || '',
     topic.title,
     topic.coverText,
     topic.formulaCode,
     topic.formulaName,
-    topic.legType,
-    topic.audienceTag,
+    topic.legType || 'traffic',
+    topic.audienceTag || '大众深度内容受众',
     JSON.stringify(topic.seoKeywords || []),
     topic.coreAngle || '',
     JSON.stringify(topic.scores || {}),
@@ -314,7 +393,16 @@ export function getTopicById(id) {
   return hydrateTopic(row);
 }
 
-export function listTopics({ status = 'all', leg = 'all', tier = 'all', contentType = 'all', q = '' } = {}) {
+export function listTopics({
+  status = 'all',
+  leg = 'all',
+  tier = 'all',
+  contentType = 'all',
+  zone = 'all',
+  aiFit = 'all',
+  sort = 'score',
+  q = '',
+} = {}) {
   const db = getDb();
   const clauses = [];
   const params = [];
@@ -330,13 +418,32 @@ export function listTopics({ status = 'all', leg = 'all', tier = 'all', contentT
     clauses.push('tier_decision = ?');
     params.push(tier);
   }
-  if (q && q.trim()) {
-    clauses.push('(title LIKE ? OR raw_signal LIKE ? OR core_angle LIKE ?)');
-    const like = `%${q.trim()}%`;
-    params.push(like, like, like);
+  if (zone && zone !== 'all') {
+    clauses.push('topic_zone = ?');
+    params.push(zone);
   }
+  if (aiFit === 'high') {
+    clauses.push("ai_fit_score >= 75 AND veto_flags = '[]'");
+  } else if (aiFit === 'original') {
+    clauses.push('ai_fit_score < 75');
+  }
+  if (q && q.trim()) {
+    clauses.push('(title LIKE ? OR raw_signal LIKE ? OR core_angle LIKE ? OR ai_combine_angle LIKE ?)');
+    const like = `%${q.trim()}%`;
+    params.push(like, like, like, like);
+  }
+
+  let orderBy = 'total_score DESC, id DESC';
+  if (sort === 'ai_recommend') {
+    orderBy = 'ROUND(ai_fit_score * 0.6 + total_score * 0.4, 1) DESC, ai_fit_score DESC, total_score DESC';
+  } else if (sort === 'ai_fit') {
+    orderBy = 'ai_fit_score DESC, total_score DESC';
+  } else if (sort === 'newest') {
+    orderBy = 'id DESC';
+  }
+
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-  const rows = db.prepare(`SELECT * FROM topics ${where} ORDER BY total_score DESC, id DESC`).all(...params);
+  const rows = db.prepare(`SELECT * FROM topics ${where} ORDER BY ${orderBy}`).all(...params);
   const hydrated = rows.map(hydrateTopic);
   if (contentType && contentType !== 'all') {
     return hydrated.filter((t) => t.contentType === contentType);
@@ -365,6 +472,16 @@ export function deleteTopic(id) {
   db.prepare('DELETE FROM topics WHERE id = ?').run(id);
 }
 
+function cleanTextForCopy(txt) {
+  return String(txt || '')
+    .replace(/\[停顿[^\]]*\]/g, '')
+    .replace(/\[重音[:：]?\s*([^\]]+)\]/g, '$1')
+    .replace(/\[语速[^\]]*\]/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export function hydrateScript(row) {
   if (!row) return null;
   const rawHook = String(row.hook_type || '');
@@ -377,29 +494,44 @@ export function hydrateScript(row) {
     structureName = parts[1] || rawHook;
     contentType = parts[2] || null;
   }
+
+  const segments = parseJsonSafe(row.segments_json, []);
+  const fallbackJoined = segments.length > 0
+    ? segments.map((s) => cleanTextForCopy(s.spokenText || '')).filter(Boolean).join('\n\n')
+    : cleanTextForCopy(row.clean_spoken_text || '');
+  const fullText = cleanTextForCopy(row.full_text || fallbackJoined);
+  const paragraphs = fullText
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const topicZone = TOPIC_ZONES[row.topic_zone] ? row.topic_zone : 'tech_trend';
+
   return {
     id: row.id,
     topicId: row.topic_id,
     topicTitle: row.topic_title || undefined,
+    topicRawSignal: row.topic_raw_signal || '',
+    topicZone,
+    topicZoneName: TOPIC_ZONES[topicZone]?.name || '科技与趋势',
+    topicCoreAngle: row.topic_core_angle || '',
+    topicAiFitScore: row.topic_ai_fit_score !== undefined ? Number(row.topic_ai_fit_score) : 0,
+    topicAiCombineAngle: row.topic_ai_combine_angle || '',
     topicScore: row.topic_score !== undefined ? Number(row.topic_score) : undefined,
     legType: row.leg_type || undefined,
     audienceTag: row.audience_tag || undefined,
-    presenterMode: row.presenter_mode,
     durationTier: row.duration_tier,
     hookType: rawHook,
     structureCode,
     structureName,
     contentType,
+    aiAngleMode: row.ai_angle_mode || 'auto',
     titleOptions: parseJsonSafe(row.title_options_json, []),
     coverText: row.cover_text,
     hashtags: parseJsonSafe(row.hashtags_json, []),
     asrKeywords: parseJsonSafe(row.asr_keywords_json, []),
-    segments: parseJsonSafe(row.segments_json, []),
-    avatarTtsText: row.avatar_tts_text,
-    cleanSpokenText: row.clean_spoken_text,
-    checklistCard: row.checklist_card,
-    commentTrigger: row.comment_trigger,
-    bgmMixGuide: row.bgm_mix_guide,
+    fullText,
+    paragraphs,
     lintReport: parseJsonSafe(row.lint_report_json, {}),
     engineUsed: row.engine_used,
     createdAt: row.created_at,
@@ -407,21 +539,68 @@ export function hydrateScript(row) {
   };
 }
 
-export function insertScript(script) {
+/**
+ * 一个选题对应一篇最新精修文案：若该 topicId 已存在文案则直接覆盖更新，避免重复堆叠
+ */
+export function upsertScriptForTopic(script) {
   const db = getDb();
   const ts = nowIso();
+  const existing = db.prepare('SELECT id FROM scripts WHERE topic_id = ? ORDER BY id DESC LIMIT 1').get(script.topicId);
+  const fullText = cleanTextForCopy(script.fullText || '');
+
+  if (existing?.id) {
+    db.prepare(`
+      UPDATE scripts
+      SET presenter_mode = 'copy',
+          duration_tier = ?,
+          hook_type = ?,
+          title_options_json = ?,
+          cover_text = ?,
+          hashtags_json = ?,
+          asr_keywords_json = ?,
+          segments_json = ?,
+          avatar_tts_text = '',
+          clean_spoken_text = ?,
+          full_text = ?,
+          ai_angle_mode = ?,
+          checklist_card = '',
+          comment_trigger = '',
+          bgm_mix_guide = '',
+          lint_report_json = ?,
+          engine_used = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(
+      script.durationTier,
+      script.hookType,
+      JSON.stringify(script.titleOptions || []),
+      script.coverText,
+      JSON.stringify(script.hashtags || []),
+      JSON.stringify(script.asrKeywords || []),
+      JSON.stringify(script.segments || []),
+      fullText,
+      fullText,
+      script.aiAngleMode || 'auto',
+      JSON.stringify(script.lintReport || {}),
+      script.engineUsed || 'formula_engine',
+      ts,
+      existing.id
+    );
+    updateTopicStatus(script.topicId, 'scripted');
+    return getScriptById(existing.id);
+  }
+
   const stmt = db.prepare(`
     INSERT INTO scripts (
       topic_id, presenter_mode, duration_tier, hook_type,
       title_options_json, cover_text, hashtags_json, asr_keywords_json,
-      segments_json, avatar_tts_text, clean_spoken_text, checklist_card,
-      comment_trigger, bgm_mix_guide, lint_report_json, engine_used,
+      segments_json, avatar_tts_text, clean_spoken_text, full_text, ai_angle_mode,
+      checklist_card, comment_trigger, bgm_mix_guide, lint_report_json, engine_used,
       created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, 'copy', ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, '', '', '', ?, ?, ?, ?)
   `);
   const res = stmt.run(
     script.topicId,
-    script.presenterMode,
     script.durationTier,
     script.hookType,
     JSON.stringify(script.titleOptions || []),
@@ -429,11 +608,9 @@ export function insertScript(script) {
     JSON.stringify(script.hashtags || []),
     JSON.stringify(script.asrKeywords || []),
     JSON.stringify(script.segments || []),
-    script.avatarTtsText || '',
-    script.cleanSpokenText || '',
-    script.checklistCard || '',
-    script.commentTrigger || '',
-    script.bgmMixGuide || '',
+    fullText,
+    fullText,
+    script.aiAngleMode || 'auto',
     JSON.stringify(script.lintReport || {}),
     script.engineUsed || 'formula_engine',
     ts,
@@ -443,10 +620,23 @@ export function insertScript(script) {
   return getScriptById(Number(res.lastInsertRowid));
 }
 
+export function insertScript(script) {
+  return upsertScriptForTopic(script);
+}
+
 export function getScriptById(id) {
   const db = getDb();
   const row = db.prepare(`
-    SELECT s.*, t.title AS topic_title, t.total_score AS topic_score, t.leg_type, t.audience_tag
+    SELECT s.*,
+           t.title AS topic_title,
+           t.raw_signal AS topic_raw_signal,
+           t.topic_zone AS topic_zone,
+           t.core_angle AS topic_core_angle,
+           t.ai_fit_score AS topic_ai_fit_score,
+           t.ai_combine_angle AS topic_ai_combine_angle,
+           t.total_score AS topic_score,
+           t.leg_type,
+           t.audience_tag
     FROM scripts s
     LEFT JOIN topics t ON s.topic_id = t.id
     WHERE s.id = ?
@@ -454,13 +644,44 @@ export function getScriptById(id) {
   return hydrateScript(row);
 }
 
+export function getScriptByTopicId(topicId) {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT s.*,
+           t.title AS topic_title,
+           t.raw_signal AS topic_raw_signal,
+           t.topic_zone AS topic_zone,
+           t.core_angle AS topic_core_angle,
+           t.ai_fit_score AS topic_ai_fit_score,
+           t.ai_combine_angle AS topic_ai_combine_angle,
+           t.total_score AS topic_score,
+           t.leg_type,
+           t.audience_tag
+    FROM scripts s
+    LEFT JOIN topics t ON s.topic_id = t.id
+    WHERE s.topic_id = ?
+    ORDER BY s.id DESC
+    LIMIT 1
+  `).get(topicId);
+  return hydrateScript(row);
+}
+
 export function listScripts(limit = 50) {
   const db = getDb();
   const rows = db.prepare(`
-    SELECT s.*, t.title AS topic_title, t.total_score AS topic_score, t.leg_type, t.audience_tag
+    SELECT s.*,
+           t.title AS topic_title,
+           t.raw_signal AS topic_raw_signal,
+           t.topic_zone AS topic_zone,
+           t.core_angle AS topic_core_angle,
+           t.ai_fit_score AS topic_ai_fit_score,
+           t.ai_combine_angle AS topic_ai_combine_angle,
+           t.total_score AS topic_score,
+           t.leg_type,
+           t.audience_tag
     FROM scripts s
     LEFT JOIN topics t ON s.topic_id = t.id
-    ORDER BY s.id DESC
+    ORDER BY s.updated_at DESC, s.id DESC
     LIMIT ?
   `).all(limit);
   return rows.map(hydrateScript);
@@ -469,15 +690,27 @@ export function listScripts(limit = 50) {
 export function updateScriptContent(id, patch) {
   const db = getDb();
   const ts = nowIso();
+  const fullText = cleanTextForCopy(patch.fullText || '');
+  const existing = getScriptById(id);
+  const titleOptions = Array.isArray(patch.titleOptions)
+    ? patch.titleOptions
+    : existing?.titleOptions || [];
+  const coverText = patch.coverText !== undefined ? String(patch.coverText).trim().slice(0, 12) : existing?.coverText || '';
+
   db.prepare(`
     UPDATE scripts
-    SET segments_json = ?, avatar_tts_text = ?, clean_spoken_text = ?,
-        lint_report_json = ?, updated_at = ?
+    SET title_options_json = ?,
+        cover_text = ?,
+        clean_spoken_text = ?,
+        full_text = ?,
+        lint_report_json = ?,
+        updated_at = ?
     WHERE id = ?
   `).run(
-    JSON.stringify(patch.segments || []),
-    patch.avatarTtsText || '',
-    patch.cleanSpokenText || '',
+    JSON.stringify(titleOptions),
+    coverText,
+    fullText,
+    fullText,
     JSON.stringify(patch.lintReport || {}),
     ts,
     id
@@ -521,39 +754,20 @@ export function getLatestAutoRunDate() {
 export function getDashboardStats() {
   const db = getDb();
   const totalTopics = db.prepare('SELECT COUNT(*) AS c FROM topics').get().c;
-  const doNowCount = db.prepare("SELECT COUNT(*) AS c FROM topics WHERE tier_decision = 'do_now' AND status = 'pending'").get().c;
+  const doNowPendingCount = db.prepare(
+    "SELECT COUNT(*) AS c FROM topics WHERE tier_decision = 'do_now' AND status = 'pending'"
+  ).get().c;
+  const aiHighFitPendingCount = db.prepare(
+    "SELECT COUNT(*) AS c FROM topics WHERE ai_fit_score >= 75 AND veto_flags = '[]' AND status = 'pending'"
+  ).get().c;
   const vetoedCount = db.prepare("SELECT COUNT(*) AS c FROM topics WHERE veto_flags != '[]'").get().c;
   const totalScripts = db.prepare('SELECT COUNT(*) AS c FROM scripts').get().c;
 
-  const legCounts = db.prepare(`
-    SELECT t.leg_type, COUNT(*) AS c
-    FROM scripts s
-    JOIN topics t ON s.topic_id = t.id
-    GROUP BY t.leg_type
-  `).all();
-  let trafficScripts = 0;
-  let trustScripts = 0;
-  for (const row of legCounts) {
-    if (row.leg_type === 'traffic') trafficScripts = row.c;
-    if (row.leg_type === 'trust') trustScripts = row.c;
-  }
-  const legTotal = trafficScripts + trustScripts;
-  const trafficRatio = legTotal > 0 ? Math.round((trafficScripts / legTotal) * 100) : 70;
-  const trustRatio = legTotal > 0 ? 100 - trafficRatio : 30;
-
   return {
     totalTopics,
-    doNowPendingCount: doNowCount,
+    doNowPendingCount,
+    aiHighFitPendingCount,
     vetoedCount,
     totalScripts,
-    legBalance: {
-      trafficScripts,
-      trustScripts,
-      trafficRatio,
-      trustRatio,
-      targetTrafficRatio: 70,
-      targetTrustRatio: 30,
-      needsMoreTrust: legTotal >= 3 && trustRatio < 25,
-    },
   };
 }
